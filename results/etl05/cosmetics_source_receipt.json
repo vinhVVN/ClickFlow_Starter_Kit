@@ -1,0 +1,10 @@
+{
+  "source_id": "cosmetics",
+  "source_file_id": "8d97a6a4fb60d51e64f78ec2f918b3ecd3785058a311474d8265574801632035",
+  "raw_bytes": 369,
+  "download_bytes": 369,
+  "source_uri": "tests/fixtures/cosmetics.csv",
+  "status": "SOURCE_VERIFIED_LOCAL",
+  "verified_at_utc": "2026-12-17T07:42:43.583134+00:00",
+  "acquisition": "existing_verified"
+}
