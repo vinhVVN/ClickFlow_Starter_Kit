@@ -1,0 +1,1195 @@
+{
+  "version": "1.0",
+  "notes": "Keys are application-level invariants; Delta DDL does not enforce uniqueness. Nullable by default; jobs validate required fields. Rates are fractions [0,1].",
+  "tables": {
+    "bronze.events": {
+      "owner": "TV2",
+      "key": [
+        "event_id"
+      ],
+      "grain": "Một sự kiện gốc",
+      "location": "tables/bronze/events",
+      "columns": [
+        {
+          "name": "event_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_file_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_row_number",
+          "type": "BIGINT"
+        },
+        {
+          "name": "event_time",
+          "type": "STRING"
+        },
+        {
+          "name": "event_type",
+          "type": "STRING"
+        },
+        {
+          "name": "product_id",
+          "type": "STRING"
+        },
+        {
+          "name": "category_id",
+          "type": "STRING"
+        },
+        {
+          "name": "category_code",
+          "type": "STRING"
+        },
+        {
+          "name": "brand",
+          "type": "STRING"
+        },
+        {
+          "name": "price",
+          "type": "STRING"
+        },
+        {
+          "name": "user_id",
+          "type": "STRING"
+        },
+        {
+          "name": "user_session",
+          "type": "STRING"
+        },
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        },
+        {
+          "name": "ingestion_mode",
+          "type": "STRING"
+        },
+        {
+          "name": "ingested_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "source_error",
+          "type": "STRING"
+        },
+        {
+          "name": "raw_payload",
+          "type": "STRING"
+        }
+      ]
+    },
+    "bronze.ingestion_manifest": {
+      "owner": "TV2",
+      "key": [
+        "batch_id"
+      ],
+      "grain": "Một chunk/batch",
+      "location": "tables/bronze/ingestion_manifest",
+      "columns": [
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_file_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_uri",
+          "type": "STRING"
+        },
+        {
+          "name": "checksum",
+          "type": "STRING"
+        },
+        {
+          "name": "chunk_uri",
+          "type": "STRING"
+        },
+        {
+          "name": "chunk_checksum",
+          "type": "STRING"
+        },
+        {
+          "name": "event_date",
+          "type": "DATE"
+        },
+        {
+          "name": "ingestion_mode",
+          "type": "STRING"
+        },
+        {
+          "name": "raw_bytes",
+          "type": "BIGINT"
+        },
+        {
+          "name": "record_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "status",
+          "type": "STRING"
+        },
+        {
+          "name": "created_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "completed_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "error_message",
+          "type": "STRING"
+        }
+      ]
+    },
+    "silver.fact_events": {
+      "owner": "TV2",
+      "key": [
+        "event_id"
+      ],
+      "grain": "Một valid event",
+      "location": "tables/silver/fact_events",
+      "columns": [
+        {
+          "name": "event_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "event_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "event_date",
+          "type": "DATE"
+        },
+        {
+          "name": "event_type",
+          "type": "STRING"
+        },
+        {
+          "name": "product_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "category_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "category_code",
+          "type": "STRING"
+        },
+        {
+          "name": "brand",
+          "type": "STRING"
+        },
+        {
+          "name": "price",
+          "type": "DECIMAL(18,4)"
+        },
+        {
+          "name": "user_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "user_session",
+          "type": "STRING"
+        },
+        {
+          "name": "user_key",
+          "type": "STRING"
+        },
+        {
+          "name": "product_key",
+          "type": "STRING"
+        },
+        {
+          "name": "session_missing",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "price_valid",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        },
+        {
+          "name": "ingested_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    "silver.quarantine_events": {
+      "owner": "TV2",
+      "key": [
+        "event_id"
+      ],
+      "grain": "Một event lỗi; reason có thể chứa nhiều lý do",
+      "location": "tables/silver/quarantine_events",
+      "columns": [
+        {
+          "name": "event_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        },
+        {
+          "name": "reason",
+          "type": "STRING"
+        },
+        {
+          "name": "raw_payload",
+          "type": "STRING"
+        },
+        {
+          "name": "observed_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    "silver.data_quality_metrics": {
+      "owner": "TV2",
+      "key": [
+        "batch_id",
+        "rule_name"
+      ],
+      "grain": "Một batch × rule",
+      "location": "tables/silver/data_quality_metrics",
+      "columns": [
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "rule_name",
+          "type": "STRING"
+        },
+        {
+          "name": "input_records",
+          "type": "BIGINT"
+        },
+        {
+          "name": "affected_records",
+          "type": "BIGINT"
+        },
+        {
+          "name": "measured_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    "silver.source_progress": {
+      "owner": "TV2",
+      "key": [
+        "source_id"
+      ],
+      "grain": "Một nguồn, khoảng event time đã nhận đầy đủ",
+      "location": "tables/silver/source_progress",
+      "columns": [
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "coverage_start",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "complete_through",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "updated_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    "silver.fact_sessions": {
+      "owner": "TV3",
+      "key": [
+        "session_key"
+      ],
+      "grain": "Một phiên gốc có source/user/session",
+      "location": "tables/silver/fact_sessions",
+      "columns": [
+        {
+          "name": "session_key",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "user_key",
+          "type": "STRING"
+        },
+        {
+          "name": "session_start",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "session_end",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "session_date",
+          "type": "DATE"
+        },
+        {
+          "name": "duration_seconds",
+          "type": "BIGINT"
+        },
+        {
+          "name": "event_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "view_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cart_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "remove_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "purchase_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "unique_products",
+          "type": "BIGINT"
+        },
+        {
+          "name": "has_purchase",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "is_finalized",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "is_censored",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "updated_batch_id",
+          "type": "STRING"
+        }
+      ]
+    },
+    "silver.fact_session_products": {
+      "owner": "TV3",
+      "key": [
+        "session_key",
+        "product_key"
+      ],
+      "grain": "Một cặp phiên–sản phẩm",
+      "location": "tables/silver/fact_session_products",
+      "columns": [
+        {
+          "name": "session_key",
+          "type": "STRING"
+        },
+        {
+          "name": "product_key",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_date",
+          "type": "DATE"
+        },
+        {
+          "name": "first_view_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "first_cart_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "first_cart_after_view_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "first_purchase_after_cart_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "first_purchase_after_any_cart_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "view_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cart_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "remove_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "purchase_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "has_ordered_view_cart",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "has_ordered_funnel",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "is_finalized",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "updated_batch_id",
+          "type": "STRING"
+        }
+      ]
+    },
+    "silver.dim_products": {
+      "owner": "TV3",
+      "key": [
+        "product_key"
+      ],
+      "grain": "Một sản phẩm trong một nguồn",
+      "location": "tables/silver/dim_products",
+      "columns": [
+        {
+          "name": "product_key",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "product_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "category_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "category_code",
+          "type": "STRING"
+        },
+        {
+          "name": "brand",
+          "type": "STRING"
+        },
+        {
+          "name": "metadata_event_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "updated_batch_id",
+          "type": "STRING"
+        }
+      ]
+    },
+    "gold.funnel_daily": {
+      "owner": "TV3",
+      "key": [
+        "run_id",
+        "source_id",
+        "session_date"
+      ],
+      "grain": "Một snapshot × nguồn × cohort ngày",
+      "location": "tables/gold/funnel_daily",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_date",
+          "type": "DATE"
+        },
+        {
+          "name": "viewed_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cart_after_view_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "purchased_after_cart_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "direct_purchase_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "view_to_cart_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "cart_to_purchase_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "conversion_rate",
+          "type": "DOUBLE"
+        }
+      ]
+    },
+    "gold.funnel_by_category": {
+      "owner": "TV3",
+      "key": [
+        "run_id",
+        "source_id",
+        "session_date",
+        "category_code"
+      ],
+      "grain": "Snapshot × nguồn × cohort ngày × category",
+      "location": "tables/gold/funnel_by_category",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_date",
+          "type": "DATE"
+        },
+        {
+          "name": "viewed_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cart_after_view_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "purchased_after_cart_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "direct_purchase_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "view_to_cart_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "cart_to_purchase_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "conversion_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "category_code",
+          "type": "STRING"
+        }
+      ]
+    },
+    "gold.cart_abandonment": {
+      "owner": "TV3",
+      "key": [
+        "run_id",
+        "source_id",
+        "session_date",
+        "category_code"
+      ],
+      "grain": "Snapshot × nguồn × cohort ngày × category",
+      "location": "tables/gold/cart_abandonment",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_date",
+          "type": "DATE"
+        },
+        {
+          "name": "category_code",
+          "type": "STRING"
+        },
+        {
+          "name": "cart_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "purchased_after_any_cart_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "abandoned_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "remove_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "abandonment_rate",
+          "type": "DOUBLE"
+        }
+      ]
+    },
+    "gold.product_performance": {
+      "owner": "TV3",
+      "key": [
+        "run_id",
+        "source_id",
+        "session_date",
+        "product_key"
+      ],
+      "grain": "Snapshot × nguồn × cohort ngày × product",
+      "location": "tables/gold/product_performance",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_date",
+          "type": "DATE"
+        },
+        {
+          "name": "viewed_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cart_after_view_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "purchased_after_cart_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "direct_purchase_pairs",
+          "type": "BIGINT"
+        },
+        {
+          "name": "view_to_cart_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "cart_to_purchase_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "conversion_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "product_key",
+          "type": "STRING"
+        },
+        {
+          "name": "category_code",
+          "type": "STRING"
+        },
+        {
+          "name": "brand",
+          "type": "STRING"
+        },
+        {
+          "name": "category_conversion_rate",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "conversion_gap",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "is_low_conversion",
+          "type": "BOOLEAN"
+        }
+      ]
+    },
+    "gold.customer_journey": {
+      "owner": "TV3",
+      "key": [
+        "run_id",
+        "source_id",
+        "from_event",
+        "to_event"
+      ],
+      "grain": "Snapshot × nguồn × chuyển tiếp",
+      "location": "tables/gold/customer_journey",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "from_event",
+          "type": "STRING"
+        },
+        {
+          "name": "to_event",
+          "type": "STRING"
+        },
+        {
+          "name": "transition_count",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    "gold.hourly_behavior": {
+      "owner": "TV3",
+      "key": [
+        "run_id",
+        "source_id",
+        "event_date",
+        "hour_of_day",
+        "event_type"
+      ],
+      "grain": "Snapshot × nguồn × ngày event × giờ UTC × type",
+      "location": "tables/gold/hourly_behavior",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "event_date",
+          "type": "DATE"
+        },
+        {
+          "name": "hour_of_day",
+          "type": "INT"
+        },
+        {
+          "name": "event_type",
+          "type": "STRING"
+        },
+        {
+          "name": "event_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "distinct_sessions",
+          "type": "BIGINT"
+        },
+        {
+          "name": "missing_session_events",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    "gold.purchase_features": {
+      "owner": "TV4",
+      "key": [
+        "feature_id"
+      ],
+      "grain": "Một feature theo phiên, cutoff, policy",
+      "location": "tables/gold/purchase_features",
+      "columns": [
+        {
+          "name": "feature_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_key",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "observation_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "policy_version",
+          "type": "STRING"
+        },
+        {
+          "name": "is_current",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "label",
+          "type": "INT"
+        },
+        {
+          "name": "view_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cart_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "remove_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "unique_products",
+          "type": "BIGINT"
+        },
+        {
+          "name": "unique_categories",
+          "type": "BIGINT"
+        },
+        {
+          "name": "elapsed_seconds",
+          "type": "BIGINT"
+        },
+        {
+          "name": "avg_viewed_price",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "max_viewed_price",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "repeat_view_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "hour_of_day",
+          "type": "INT"
+        },
+        {
+          "name": "session_start",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "session_end",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "is_finalized",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "is_censored",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "split",
+          "type": "STRING"
+        },
+        {
+          "name": "updated_batch_id",
+          "type": "STRING"
+        }
+      ]
+    },
+    "gold.purchase_predictions": {
+      "owner": "TV4",
+      "key": [
+        "feature_id",
+        "model_version"
+      ],
+      "grain": "Một feature × model",
+      "location": "tables/gold/purchase_predictions",
+      "columns": [
+        {
+          "name": "feature_id",
+          "type": "STRING"
+        },
+        {
+          "name": "session_key",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "observation_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "model_version",
+          "type": "STRING"
+        },
+        {
+          "name": "probability",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "prediction",
+          "type": "INT"
+        },
+        {
+          "name": "scored_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        }
+      ]
+    },
+    "gold.ml_evaluation": {
+      "owner": "TV4",
+      "key": [
+        "model_version",
+        "split"
+      ],
+      "grain": "Một model × split",
+      "location": "tables/gold/ml_evaluation",
+      "columns": [
+        {
+          "name": "model_version",
+          "type": "STRING"
+        },
+        {
+          "name": "split",
+          "type": "STRING"
+        },
+        {
+          "name": "eligible_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "positive_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "threshold",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "precision",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "recall",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "f1",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "roc_auc",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "pr_auc",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "training_seconds",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "evaluated_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    },
+    "gold.model_registry": {
+      "owner": "TV4",
+      "key": [
+        "model_version"
+      ],
+      "grain": "Một model artifact/version",
+      "location": "tables/gold/model_registry",
+      "columns": [
+        {
+          "name": "model_version",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "model_type",
+          "type": "STRING"
+        },
+        {
+          "name": "policy_version",
+          "type": "STRING"
+        },
+        {
+          "name": "feature_schema_hash",
+          "type": "STRING"
+        },
+        {
+          "name": "training_snapshot",
+          "type": "STRING"
+        },
+        {
+          "name": "model_uri",
+          "type": "STRING"
+        },
+        {
+          "name": "threshold",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "trained_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "status",
+          "type": "STRING"
+        }
+      ]
+    },
+    "gold.pipeline_health": {
+      "owner": "TV2",
+      "key": [
+        "run_id",
+        "step"
+      ],
+      "grain": "Một run × step",
+      "location": "tables/gold/pipeline_health",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "batch_id",
+          "type": "STRING"
+        },
+        {
+          "name": "source_id",
+          "type": "STRING"
+        },
+        {
+          "name": "step",
+          "type": "STRING"
+        },
+        {
+          "name": "status",
+          "type": "STRING"
+        },
+        {
+          "name": "input_records",
+          "type": "BIGINT"
+        },
+        {
+          "name": "valid_records",
+          "type": "BIGINT"
+        },
+        {
+          "name": "invalid_records",
+          "type": "BIGINT"
+        },
+        {
+          "name": "processing_seconds",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "last_event_time",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "last_ingested_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "started_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "finished_at",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "message",
+          "type": "STRING"
+        }
+      ]
+    },
+    "gold.publish_state": {
+      "owner": "TV2",
+      "key": [
+        "stream_name"
+      ],
+      "grain": "Một publication pointer; business",
+      "location": "tables/gold/publish_state",
+      "columns": [
+        {
+          "name": "stream_name",
+          "type": "STRING"
+        },
+        {
+          "name": "run_id",
+          "type": "STRING"
+        },
+        {
+          "name": "published_at",
+          "type": "TIMESTAMP"
+        }
+      ]
+    }
+  }
+}

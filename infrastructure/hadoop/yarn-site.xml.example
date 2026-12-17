@@ -1,0 +1,9 @@
+<configuration>
+  <property><name>yarn.resourcemanager.hostname</name><value>clickflow-master</value></property>
+  <property><name>yarn.nodemanager.resource.memory-mb</name><value>REPLACE_WITH_MB</value></property>
+  <property><name>yarn.nodemanager.resource.cpu-vcores</name><value>REPLACE_WITH_CORES</value></property>
+  <property><name>yarn.scheduler.maximum-allocation-mb</name><value>REPLACE_WITH_MB</value></property>
+  <property><name>yarn.nodemanager.local-dirs</name><value>/REPLACE_LOCAL_DIR/yarn/local</value></property>
+  <property><name>yarn.nodemanager.log-dirs</name><value>/REPLACE_LOCAL_DIR/yarn/log</value></property>
+  <property><name>yarn.nodemanager.aux-services</name><value>mapreduce_shuffle</value></property>
+</configuration>

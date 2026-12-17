@@ -1,0 +1,2 @@
+# For the binary Spark environment (not Airflow or Superset env).
+PyYAML==6.0.2

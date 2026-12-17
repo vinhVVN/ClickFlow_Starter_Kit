@@ -1,0 +1,4 @@
+# Use only if choosing pip-based local Spark instead of the Spark binary.
+pyspark==3.5.7
+delta-spark==3.3.2
+PyYAML==6.0.2

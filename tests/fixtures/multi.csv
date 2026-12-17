@@ -1,0 +1,8 @@
+event_time,event_type,product_id,category_id,category_code,brand,price,user_id,user_session
+2019-10-03 08:00:00 UTC,view,101,900000000000000001,electronics.phone,demo,100.00,1,s1
+2019-10-03 08:01:00 UTC,cart,101,900000000000000001,electronics.phone,demo,100.00,1,s1
+2019-10-03 08:02:00 UTC,purchase,101,900000000000000001,electronics.phone,demo,100.00,1,s1
+2019-10-03 08:00:00 UTC,view,101,900000000000000001,electronics.phone,demo,100.00,2,s2
+2019-10-03 08:03:00 UTC,cart,101,900000000000000001,electronics.phone,demo,100.00,2,s2
+2019-10-03 08:00:00 UTC,view,101,900000000000000001,electronics.phone,demo,100.00,3,s3
+2019-10-03 08:04:00 UTC,purchase,102,900000000000000001,electronics.phone,demo,100.00,3,s3

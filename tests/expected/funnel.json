@@ -1,0 +1,24 @@
+{
+  "initial": {
+    "events": 10,
+    "sessions": 4,
+    "pairs": 5,
+    "viewed_pairs": 4,
+    "cart_after_view_pairs": 3,
+    "purchased_after_cart_pairs": 1,
+    "cart_pairs": 3,
+    "abandoned_pairs": 2,
+    "conversion_rate": 0.25
+  },
+  "after_late": {
+    "events": 11,
+    "sessions": 4,
+    "pairs": 5,
+    "viewed_pairs": 4,
+    "cart_after_view_pairs": 3,
+    "purchased_after_cart_pairs": 2,
+    "cart_pairs": 3,
+    "abandoned_pairs": 1,
+    "conversion_rate": 0.5
+  }
+}

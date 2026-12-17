@@ -1,0 +1,32 @@
+{
+  "m10": {
+    "status": "eligible",
+    "view_count": 2,
+    "cart_count": 1,
+    "elapsed_seconds": 120,
+    "label": 1
+  },
+  "m11": {
+    "status": "eligible",
+    "view_count": 2,
+    "cart_count": 1,
+    "elapsed_seconds": 120,
+    "label": 0
+  },
+  "m12": {
+    "status": "already_purchased"
+  },
+  "m13": {
+    "status": "ambiguous_cutoff"
+  },
+  "m14": {
+    "status": "too_short"
+  },
+  "m15": {
+    "status": "eligible",
+    "view_count": 2,
+    "cart_count": 1,
+    "elapsed_seconds": 120,
+    "label": null
+  }
+}

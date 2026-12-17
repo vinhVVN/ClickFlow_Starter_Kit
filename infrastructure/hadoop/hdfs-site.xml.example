@@ -1,0 +1,5 @@
+<configuration>
+  <property><name>dfs.replication</name><value>2</value></property>
+  <property><name>dfs.namenode.name.dir</name><value>file:///REPLACE_DATA_DIR/namenode</value></property>
+  <property><name>dfs.datanode.data.dir</name><value>file:///REPLACE_DATA_DIR/datanode</value></property>
+</configuration>

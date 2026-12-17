@@ -1,0 +1,7 @@
+event_time,event_type,product_id,category_id,category_code,brand,price,user_id,user_session
+bad-time,view,101,1,,,10,1,bad1
+2019-10-03 11:00:00 UTC,unsupported,101,900000000000000001,electronics.phone,demo,100.00,1,bad2
+2019-10-03 11:01:00 UTC,view,101,900000000000000001,electronics.phone,demo,100.00,,bad3
+2019-10-03 11:02:00 UTC,cart,101,900000000000000001,electronics.phone,demo,-9,1,bad4
+2019-10-03 11:03:00 UTC,view,101,900000000000000001,electronics.phone,,100.00,1,
+2019-10-03 11:04:00 UTC,view,101

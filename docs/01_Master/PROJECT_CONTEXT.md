@@ -1,0 +1,8 @@
+# PROJECT_CONTEXT — ClickFlow v1.0
+- Đề tài: Xây dựng và tối ưu Data Lakehouse phân tán phục vụ xử lý dữ liệu hành vi khách hàng và phân tích điểm nghẽn chuyển đổi trong thương mại điện tử.
+- 4 sinh viên năm 2–3; 4 máy vật lý, tối đa 30 GB/máy cho đồ án; 15–29/12/2026; dataset thật 5–7 GB thô, REES46 Multi-category tháng 10 + Cosmetics bổ sung.
+- Theo hướng dẫn HKI 2026–2027: giải thích 5 lớp Lakehouse, luồng xử lý; thiết kế triển khai giải quyết bài toán; nộp Word có phân công/tài liệu tham khảo, dataset demo, project nếu có; mọi người demo. Theo giảng viên trao đổi với nhóm: 70% Lakehouse (hiểu kiến trúc, tool open source, pipeline khép kín, lập lịch dữ liệu lớn đa dạng, truy vấn và độ ổn định); 30% AI/ML. Hỏi lại cô cách tính dung lượng nén/thô.
+- Kiến trúc HDFS/YARN + Spark/Delta + Hive Metastore + Thrift SQL; Airflow lập lịch; Kafka/Structured Streaming replay; Superset truy vấn trực tiếp; MLlib LR/RF. REES46 là lịch sử, không phải live feed. Không xuất nhập CSV giữa phân hệ. CSV/GZ chỉ ở nguồn, Parquet/Delta là file vật lý do Lakehouse quản lý.
+- TV1 infra; TV2 ingest/clean/orchestration; TV3 sessions & analytics/BI; TV4 feature/ML. Một owner ghi mỗi bảng; không chuyển giao code dang dở. Phát triển local song song, tích hợp nhỏ trước 22/12, full trước 24/12, freeze 27/12, diễn tập 28/12, nộp 29/12.
+- Nghiệm thu: fixture, kết quả SQL/BI cập nhật khi nạp batch, retry không trùng, Delta versioning, benchmark 1–3 Worker, full/incremental, query, ML; số liệu thật.
+- Đọc PROJECT_MASTER.md + DATA_CONTRACT.md + TECH_STACK.md + INTEGRATION_GUIDE.md + ROLE. Thiết kế ứng viên cần xác minh stack và dataset thực tế; không khẳng định đã chạy.

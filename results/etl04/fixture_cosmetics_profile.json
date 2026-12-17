@@ -1,0 +1,17 @@
+{
+  "input": "tests/fixtures/cosmetics.csv",
+  "download_bytes": 369,
+  "raw_bytes": 369,
+  "raw_sha256": "8d97a6a4fb60d51e64f78ec2f918b3ecd3785058a311474d8265574801632035",
+  "logical_records": 3,
+  "event_type_counts": {
+    "view": 1,
+    "cart": 1,
+    "remove_from_cart": 1
+  },
+  "missing_counts": {},
+  "bad_field_count": 0,
+  "invalid_time": 0,
+  "min_event_time_utc": "2019-10-03T09:00:00+00:00",
+  "max_event_time_utc": "2019-10-03T09:02:00+00:00"
+}

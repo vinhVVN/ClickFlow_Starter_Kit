@@ -1,0 +1,31 @@
+"""Airflow 2.10.5 template: rename to .py ONLY after owner implements the jobs.
+Safe manual-run template; replace param selection with verified discover/manifest logic before scheduling.
+"""
+import os
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from airflow import DAG
+from airflow.operators.bash import BashOperator
+from airflow.models.param import Param
+
+ROOT=os.environ.get('CF_PROJECT_ROOT','/opt/clickflow')
+with DAG('clickflow_master_dag',start_date=datetime(2026,12,15,tzinfo=timezone.utc),
+         schedule=None, catchup=False, max_active_runs=1, is_paused_upon_creation=True,
+         default_args={'retries':2,'retry_delay':timedelta(minutes=1)},
+         params={'batch_id':Param('UNSET',type='string',pattern='^[A-Za-z0-9_-]{1,120}$')},
+         tags=['clickflow','starter']) as dag:
+    def job(task_id,path):
+        return BashOperator(task_id=task_id, cwd=ROOT,
+            bash_command='test "$CF_BATCH_ID" != UNSET && bash scripts/submit.sh cluster '+path+' --batch-id "$CF_BATCH_ID"',
+            env={'CF_BATCH_ID':'{{ params.batch_id }}'}, append_env=True)
+    b=job('ingest_bronze','pipelines/bronze/ingest.py')
+    s=job('clean_silver','pipelines/silver_events/clean_events.py')
+    ss=job('build_sessions','pipelines/sessions/build_sessions.py')
+    g=job('build_gold_analytics','pipelines/gold/build_gold_analytics.py')
+    publish=job('validate_and_publish','orchestration/validate_publish.py')
+    features=job('build_ml_features','machine_learning/features.py')
+    pred=job('predict','machine_learning/predict.py')
+    b >> s >> ss >> g >> publish
+    publish >> features >> pred
+    # TODO TV2: discover next manifest batch and no-new-data skip; schedule; replay gate;
+    # business publish independent of ML readiness; ML_NOT_READY/FAILED logged explicitly.

@@ -1,0 +1,90 @@
+{
+  "source_id": "cosmetics",
+  "scope": "full",
+  "input_filename": "2019-Nov.csv",
+  "spark_version": "3.5.7",
+  "logical_records": 4635837,
+  "missing_counts": {
+    "event_time": 0,
+    "event_type": 0,
+    "product_id": 0,
+    "category_id": 0,
+    "category_code": 4560089,
+    "brand": 1986029,
+    "price": 0,
+    "user_id": 0,
+    "user_session": 813
+  },
+  "event_type_counts": {
+    "cart": 1311807,
+    "purchase": 322417,
+    "remove_from_cart": 925481,
+    "view": 2076132
+  },
+  "price_decimal_18_4": {
+    "unparseable": 0,
+    "negative": 17,
+    "min": "-79.3700",
+    "max": "327.7800",
+    "p50_p95": [
+      "3.9700",
+      "25.4000"
+    ]
+  },
+  "keys": {
+    "user_id": {
+      "distinct_nonempty": 368232,
+      "max_events_per_key": 11720,
+      "p50_p95": [
+        2,
+        58
+      ],
+      "top_5_key_event_counts": [
+        11720,
+        4181,
+        3665,
+        3375,
+        2946
+      ]
+    },
+    "user_session": {
+      "distinct_nonempty": 942022,
+      "max_events_per_key": 2031,
+      "p50_p95": [
+        1,
+        22
+      ],
+      "top_5_key_event_counts": [
+        2031,
+        1701,
+        1366,
+        1311,
+        1294
+      ]
+    },
+    "product_id": {
+      "distinct_nonempty": 43419,
+      "max_events_per_key": 31380,
+      "p50_p95": [
+        34,
+        408
+      ],
+      "top_5_key_event_counts": [
+        31380,
+        12527,
+        11714,
+        10982,
+        10432
+      ]
+    }
+  },
+  "repeated_content": {
+    "identical_field_groups": 231945,
+    "extra_records_in_groups": 246693
+  },
+  "etl02_reconciliation": {
+    "logical_records": true,
+    "missing_counts": true,
+    "event_type_counts": true
+  }
+}
