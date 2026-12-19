@@ -95,7 +95,14 @@ def check_chunk(spark, uri, sha, size=None):
 
 def qualified(spark, uri):
     p = spark._jvm.org.apache.hadoop.fs.Path(uri)
-    return str(p.getFileSystem(spark._jsc.hadoopConfiguration()).makeQualified(p).toUri()).rstrip("/")
+    u = p.getFileSystem(
+        spark._jsc.hadoopConfiguration()
+    ).makeQualified(p).toUri().normalize()
+    return (
+        str(u.getScheme() or "").lower(),
+        str(u.getAuthority() or ""),
+        str(u.getPath()).rstrip("/")
+    )
 
 
 def assert_contract(spark, config):
@@ -106,7 +113,7 @@ def assert_contract(spark, config):
         require(actual == fields, "Schema mismatch: " + table)
         detail = spark.sql("DESCRIBE DETAIL " + table).select("format", "location").first()
         require(detail["format"] == "delta" and qualified(spark, detail["location"]) ==
-                qualified(spark, root + "/tables/bronze/" + name), "Wrong Delta location: " + table)
+                qualified(spark, root + "/tables/bronze/" + name), f"Wrong Delta location: {table}; actual={detail['location']}; expected={root}/tables/bronze/{name}; format={detail['format']}")
 
 
 def manifest_row(spark, bid, required=True):
@@ -124,7 +131,7 @@ def read_descriptor(spark, config, bid):
     uri = root + "/staging/_registration/" + bid + ".json"
     _, _, n = file_info(spark, uri)
     require(0 < n <= 16384, "Registration descriptor exceeds 16 KiB")
-    lines = spark.read.option("wholetext", True).text(uri).take(2)
+    lines = spark.read.text(uri, wholetext=True).take(2)
     require(len(lines) == 1, "Expected one descriptor")
     d = json.loads(lines[0]["value"])
     validate_descriptor(d, root)
