@@ -1,0 +1,230 @@
+{
+  "task": "ETL07",
+  "status": "PASS",
+  "scope": "REUSED_ETL06_LOCAL_FIXTURE",
+  "timestamp_utc": "2026-12-19T08:13:40.043052+00:00",
+  "spark_app_id": "local-1797667892216",
+  "spark_version": "3.5.7",
+  "lakehouse": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse",
+  "input_table": "bronze.events",
+  "output": "CANDIDATE_DATAFRAMES_ONLY",
+  "manifest_status_unchanged": true,
+  "batch_ids": [
+    "b_2631b76a1213bd567ce216cf0ce8984f5f5ab471f723799e9bfc6121f36394fe",
+    "b_b73197365591b370e7b23ad457f2ac4a714e669aade845e11dfba51927bfb706",
+    "b_f9d2efa2cf8b656dceeff783e08b09746b027efa7db16febd9f135d408b9bb69",
+    "b_7a1131a0ffcc103cea6d150929f179dc150e6742720bcf9a549a1aafb8aa4faa",
+    "b_3cdc3b92d91f096b51ddb091221d070ddd05351505fa1f7276014a25bad9b53d",
+    "b_6a998d2292d7b5bcb86adc3b731d560b397a104184098b525f63b7b4ee425a88",
+    "b_dd772bd9cf58294244979e5c429d6e52e959177faf5348458d37a1bb1c74a478"
+  ],
+  "manifests": [
+    {
+      "batch_id": "b_6a998d2292d7b5bcb86adc3b731d560b397a104184098b525f63b7b4ee425a88",
+      "record_count": 3,
+      "source_id": "multi_category",
+      "source_file_id": "d5c8a002941d6d13c50b5888d5df4ab58e307165efd3a9365d3d8914108e0a2c",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/multi_category/invalid.csv",
+      "event_date": "2019-10-03",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    },
+    {
+      "batch_id": "b_dd772bd9cf58294244979e5c429d6e52e959177faf5348458d37a1bb1c74a478",
+      "record_count": 2,
+      "source_id": "multi_category",
+      "source_file_id": "d5c8a002941d6d13c50b5888d5df4ab58e307165efd3a9365d3d8914108e0a2c",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/multi_category/invalid.csv",
+      "event_date": "2019-10-03",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    },
+    {
+      "batch_id": "b_f9d2efa2cf8b656dceeff783e08b09746b027efa7db16febd9f135d408b9bb69",
+      "record_count": 3,
+      "source_id": "multi_category",
+      "source_file_id": "e848a725aaecb170d6ad1fd359e5843d7eedee95038cff09f34ab7e687e988f0",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/multi_category/multi.csv",
+      "event_date": "2019-10-03",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    },
+    {
+      "batch_id": "b_2631b76a1213bd567ce216cf0ce8984f5f5ab471f723799e9bfc6121f36394fe",
+      "record_count": 3,
+      "source_id": "multi_category",
+      "source_file_id": "e848a725aaecb170d6ad1fd359e5843d7eedee95038cff09f34ab7e687e988f0",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/multi_category/multi.csv",
+      "event_date": "2019-10-03",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    },
+    {
+      "batch_id": "b_b73197365591b370e7b23ad457f2ac4a714e669aade845e11dfba51927bfb706",
+      "record_count": 1,
+      "source_id": "multi_category",
+      "source_file_id": "e848a725aaecb170d6ad1fd359e5843d7eedee95038cff09f34ab7e687e988f0",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/multi_category/multi.csv",
+      "event_date": "2019-10-03",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    },
+    {
+      "batch_id": "b_3cdc3b92d91f096b51ddb091221d070ddd05351505fa1f7276014a25bad9b53d",
+      "record_count": 1,
+      "source_id": "multi_category",
+      "source_file_id": "d5c8a002941d6d13c50b5888d5df4ab58e307165efd3a9365d3d8914108e0a2c",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/multi_category/invalid.csv",
+      "event_date": null,
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    },
+    {
+      "batch_id": "b_7a1131a0ffcc103cea6d150929f179dc150e6742720bcf9a549a1aafb8aa4faa",
+      "record_count": 3,
+      "source_id": "cosmetics",
+      "source_file_id": "49144eae94b17c45e6ddbec33ae8bde2bcefec57e704698712041da2f6a69692",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl06_local_20261219T051112Z/lakehouse/source/cosmetics/cosmetics.csv",
+      "event_date": "2019-10-03",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    }
+  ],
+  "counts": {
+    "input": 16,
+    "valid": 12,
+    "rejected": 4
+  },
+  "by_source": [
+    {
+      "source_id": "cosmetics",
+      "input": 3,
+      "valid": 3,
+      "rejected": 0,
+      "valid_price_invalid": 0,
+      "valid_session_missing": 0,
+      "category_parse_errors": 0,
+      "brand_unknown": 0,
+      "category_unknown": 0
+    },
+    {
+      "source_id": "multi_category",
+      "input": 13,
+      "valid": 9,
+      "rejected": 4,
+      "valid_price_invalid": 1,
+      "valid_session_missing": 1,
+      "category_parse_errors": 0,
+      "brand_unknown": 3,
+      "category_unknown": 2
+    }
+  ],
+  "valid_event_types": [
+    {
+      "source_id": "cosmetics",
+      "event_type": "cart",
+      "count": 1
+    },
+    {
+      "source_id": "cosmetics",
+      "event_type": "remove_from_cart",
+      "count": 1
+    },
+    {
+      "source_id": "cosmetics",
+      "event_type": "view",
+      "count": 1
+    },
+    {
+      "source_id": "multi_category",
+      "event_type": "cart",
+      "count": 3
+    },
+    {
+      "source_id": "multi_category",
+      "event_type": "purchase",
+      "count": 2
+    },
+    {
+      "source_id": "multi_category",
+      "event_type": "view",
+      "count": 4
+    }
+  ],
+  "silver_schema": [
+    [
+      "event_id",
+      "string"
+    ],
+    [
+      "source_id",
+      "string"
+    ],
+    [
+      "event_time",
+      "timestamp"
+    ],
+    [
+      "event_date",
+      "date"
+    ],
+    [
+      "event_type",
+      "string"
+    ],
+    [
+      "product_id",
+      "bigint"
+    ],
+    [
+      "category_id",
+      "bigint"
+    ],
+    [
+      "category_code",
+      "string"
+    ],
+    [
+      "brand",
+      "string"
+    ],
+    [
+      "price",
+      "decimal(18,4)"
+    ],
+    [
+      "user_id",
+      "bigint"
+    ],
+    [
+      "user_session",
+      "string"
+    ],
+    [
+      "user_key",
+      "string"
+    ],
+    [
+      "product_key",
+      "string"
+    ],
+    [
+      "session_missing",
+      "boolean"
+    ],
+    [
+      "price_valid",
+      "boolean"
+    ],
+    [
+      "batch_id",
+      "string"
+    ],
+    [
+      "ingested_at",
+      "timestamp"
+    ]
+  ],
+  "fixture_assertions": "PASS",
+  "spark_edge_cases": "PASS"
+}
