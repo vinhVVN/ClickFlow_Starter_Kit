@@ -1,0 +1,290 @@
+{
+  "task": "ETL04",
+  "scope": "LOCAL_CONTRACT_REVIEW_ONLY",
+  "generated_at_utc": "2026-12-16T15:03:46.466512+00:00",
+  "python": "3.12.0",
+  "status": "PASS",
+  "checks": {
+    "schema": {
+      "status": "PASS",
+      "count": 21,
+      "tables": {
+        "bronze.events": {
+          "column_count": 18,
+          "owner": "TV2",
+          "key": [
+            "event_id"
+          ],
+          "status": "PASS"
+        },
+        "bronze.ingestion_manifest": {
+          "column_count": 15,
+          "owner": "TV2",
+          "key": [
+            "batch_id"
+          ],
+          "status": "PASS"
+        },
+        "silver.fact_events": {
+          "column_count": 18,
+          "owner": "TV2",
+          "key": [
+            "event_id"
+          ],
+          "status": "PASS"
+        },
+        "silver.quarantine_events": {
+          "column_count": 6,
+          "owner": "TV2",
+          "key": [
+            "event_id"
+          ],
+          "status": "PASS"
+        },
+        "silver.data_quality_metrics": {
+          "column_count": 6,
+          "owner": "TV2",
+          "key": [
+            "batch_id",
+            "rule_name"
+          ],
+          "status": "PASS"
+        },
+        "silver.source_progress": {
+          "column_count": 4,
+          "owner": "TV2",
+          "key": [
+            "source_id"
+          ],
+          "status": "PASS"
+        },
+        "silver.fact_sessions": {
+          "column_count": 17,
+          "owner": "TV3",
+          "key": [
+            "session_key"
+          ],
+          "status": "PASS"
+        },
+        "silver.fact_session_products": {
+          "column_count": 17,
+          "owner": "TV3",
+          "key": [
+            "session_key",
+            "product_key"
+          ],
+          "status": "PASS"
+        },
+        "silver.dim_products": {
+          "column_count": 8,
+          "owner": "TV3",
+          "key": [
+            "product_key"
+          ],
+          "status": "PASS"
+        },
+        "gold.funnel_daily": {
+          "column_count": 10,
+          "owner": "TV3",
+          "key": [
+            "run_id",
+            "source_id",
+            "session_date"
+          ],
+          "status": "PASS"
+        },
+        "gold.funnel_by_category": {
+          "column_count": 11,
+          "owner": "TV3",
+          "key": [
+            "run_id",
+            "source_id",
+            "session_date",
+            "category_code"
+          ],
+          "status": "PASS"
+        },
+        "gold.cart_abandonment": {
+          "column_count": 9,
+          "owner": "TV3",
+          "key": [
+            "run_id",
+            "source_id",
+            "session_date",
+            "category_code"
+          ],
+          "status": "PASS"
+        },
+        "gold.product_performance": {
+          "column_count": 16,
+          "owner": "TV3",
+          "key": [
+            "run_id",
+            "source_id",
+            "session_date",
+            "product_key"
+          ],
+          "status": "PASS"
+        },
+        "gold.customer_journey": {
+          "column_count": 5,
+          "owner": "TV3",
+          "key": [
+            "run_id",
+            "source_id",
+            "from_event",
+            "to_event"
+          ],
+          "status": "PASS"
+        },
+        "gold.hourly_behavior": {
+          "column_count": 8,
+          "owner": "TV3",
+          "key": [
+            "run_id",
+            "source_id",
+            "event_date",
+            "hour_of_day",
+            "event_type"
+          ],
+          "status": "PASS"
+        },
+        "gold.purchase_features": {
+          "column_count": 23,
+          "owner": "TV4",
+          "key": [
+            "feature_id"
+          ],
+          "status": "PASS"
+        },
+        "gold.purchase_predictions": {
+          "column_count": 9,
+          "owner": "TV4",
+          "key": [
+            "feature_id",
+            "model_version"
+          ],
+          "status": "PASS"
+        },
+        "gold.ml_evaluation": {
+          "column_count": 12,
+          "owner": "TV4",
+          "key": [
+            "model_version",
+            "split"
+          ],
+          "status": "PASS"
+        },
+        "gold.model_registry": {
+          "column_count": 10,
+          "owner": "TV4",
+          "key": [
+            "model_version"
+          ],
+          "status": "PASS"
+        },
+        "gold.pipeline_health": {
+          "column_count": 14,
+          "owner": "TV2",
+          "key": [
+            "run_id",
+            "step"
+          ],
+          "status": "PASS"
+        },
+        "gold.publish_state": {
+          "column_count": 3,
+          "owner": "TV2",
+          "key": [
+            "stream_name"
+          ],
+          "status": "PASS"
+        }
+      },
+      "tables_json_sha256": "d866e95611603c5a20bffcea302b1894c053c764807d194eade3958b110c19f2",
+      "ddl_sha256": "7465a6ab539c56ea20fb513e7c2941e7bf296519f4dbf628310335aa2f41e704"
+    },
+    "routes": {
+      "status": "PASS",
+      "sources_yaml_sha256": "e1b00cede13268f276ba9da7a0ccf590153001f236db535a5217ee01a87461e7",
+      "planned_routes": {
+        "multi_category": {
+          "routes": [
+            {
+              "mode": "historical",
+              "from": "2019-10-01",
+              "to": "2019-10-20",
+              "days": 20
+            },
+            {
+              "mode": "incremental",
+              "from": "2019-10-21",
+              "to": "2019-10-27",
+              "days": 7
+            },
+            {
+              "mode": "replay",
+              "from": "2019-10-28",
+              "to": "2019-10-31",
+              "days": 4
+            }
+          ],
+          "planned_coverage_start": "2019-10-01",
+          "planned_complete_through_exclusive": "2019-11-01"
+        },
+        "cosmetics": {
+          "routes": [
+            {
+              "mode": "historical",
+              "from": "2019-11-01",
+              "to": "2019-11-20",
+              "days": 20
+            },
+            {
+              "mode": "incremental",
+              "from": "2019-11-21",
+              "to": "2019-11-26",
+              "days": 6
+            },
+            {
+              "mode": "replay",
+              "from": "2019-11-27",
+              "to": "2019-11-30",
+              "days": 4
+            }
+          ],
+          "planned_coverage_start": "2019-11-01",
+          "planned_complete_through_exclusive": "2019-12-01"
+        }
+      },
+      "note": "Date plan only; not an observed source_progress or route-level event measurement."
+    },
+    "fixtures": {
+      "status": "PASS",
+      "total_fixture_events": 10,
+      "unique_event_ids": 10,
+      "source_counts": {
+        "multi_category": 7,
+        "cosmetics": 3
+      },
+      "namespace_separation": "PASS",
+      "invalid_field_count_preservation": "PASS",
+      "fixture_sha256": {
+        "multi_category": "ace6b33d9c12f994bab837946788b97d75cc381ad12327ca4e4545da02dcb69c",
+        "cosmetics": "8d97a6a4fb60d51e64f78ec2f918b3ecd3785058a311474d8265574801632035"
+      }
+    },
+    "unittest": {
+      "status": "PASS",
+      "tests_run": 9,
+      "exit_code": 0
+    }
+  },
+  "errors": [],
+  "repo_head_before_commit": null,
+  "not_verified": [
+    "Actual full-source bytes and per-route counts (ETL01-03/05)",
+    "Leader approval and handoff",
+    "Spark cleaning/quarantine, Delta, HDFS, Airflow, Kafka"
+  ]
+}

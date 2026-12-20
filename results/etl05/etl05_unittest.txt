@@ -1,0 +1,21 @@
+test_corrupt_chunk_is_rejected (test_etl05.ETL05Tests.test_corrupt_chunk_is_rejected) ... ok
+test_disjoint_routes_and_invalid_time_once (test_etl05.ETL05Tests.test_disjoint_routes_and_invalid_time_once) ... ok
+test_evidence_no_clobber (test_etl05.ETL05Tests.test_evidence_no_clobber) ... ok
+test_http_fetch_and_reuse_no_overwrite (test_etl05.ETL05Tests.test_http_fetch_and_reuse_no_overwrite) ... ok
+test_invalid_field_preserved_and_partial_not_ready (test_etl05.ETL05Tests.test_invalid_field_preserved_and_partial_not_ready) ... ok
+test_local_download_adopt_and_wrong_digest (test_etl05.ETL05Tests.test_local_download_adopt_and_wrong_digest) ... ok
+test_verify_retry_and_namespace (test_etl05.ETL05Tests.test_verify_retry_and_namespace) ... ok
+test_event_identity_stable_and_source_separated (test_starter.StarterTests.test_event_identity_stable_and_source_separated) ... ok
+test_invalid_field_count_preserved (test_starter.StarterTests.test_invalid_field_count_preserved) ... ok
+test_machine_contract_and_ddl_consistent (test_starter.StarterTests.test_machine_contract_and_ddl_consistent) ... ok
+test_ml_prefix_and_future_label (test_starter.StarterTests.test_ml_prefix_and_future_label) ... ok
+test_ordered_funnel_late_retry (test_starter.StarterTests.test_ordered_funnel_late_retry) ... ok
+test_python_syntax_and_xml_templates (test_starter.StarterTests.test_python_syntax_and_xml_templates) ... ok
+test_stage_budget_fails_without_ready_manifest (test_starter.StarterTests.test_stage_budget_fails_without_ready_manifest) ... ok
+test_stage_chunk_gzip_plain_and_retry (test_starter.StarterTests.test_stage_chunk_gzip_plain_and_retry) ... ok
+test_tied_funnel_does_not_invent_order (test_starter.StarterTests.test_tied_funnel_does_not_invent_order) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 1.551s
+
+OK

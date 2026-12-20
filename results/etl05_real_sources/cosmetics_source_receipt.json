@@ -1,0 +1,12 @@
+{
+  "source_id": "cosmetics",
+  "source_file_id": "25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+  "raw_bytes": 545839412,
+  "download_bytes": 545839412,
+  "source_uri": "F:\\bigdata_data\\2019-Nov.csv",
+  "status": "SOURCE_VERIFIED_LOCAL",
+  "verified_at_utc": "2026-12-17T07:45:11.008740+00:00",
+  "acquisition": "existing_verified",
+  "expected_records_from_etl02": 4635837,
+  "record_count_recomputed": false
+}

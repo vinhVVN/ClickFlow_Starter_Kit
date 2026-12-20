@@ -1,0 +1,12 @@
+{
+  "source_id": "multi_category",
+  "source_file_id": "fedd938409b5f836ec89b39c861b13dad99fc7cd9beb1fddd97a2d50488b5b80",
+  "raw_bytes": 5668612855,
+  "download_bytes": 1741928540,
+  "source_uri": "F:\\bigdata_data\\2019-Oct.csv.gz",
+  "status": "SOURCE_VERIFIED_LOCAL",
+  "verified_at_utc": "2026-12-17T07:45:08.316439+00:00",
+  "acquisition": "existing_verified",
+  "expected_records_from_etl02": 42448764,
+  "record_count_recomputed": false
+}

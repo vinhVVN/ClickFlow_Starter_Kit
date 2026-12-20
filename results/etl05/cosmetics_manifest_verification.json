@@ -1,0 +1,32 @@
+{
+  "status": "LOCAL_VERIFIED",
+  "verified_at_utc": "2026-12-17T07:42:43.603106+00:00",
+  "source_id": "cosmetics",
+  "source_file_id": "8d97a6a4fb60d51e64f78ec2f918b3ecd3785058a311474d8265574801632035",
+  "raw_bytes": 369,
+  "logical_records": 3,
+  "selected_records": 3,
+  "unique_event_ids": 3,
+  "chunk_count": 1,
+  "mode": "historical",
+  "range": [
+    null,
+    null
+  ],
+  "records_by_day": {
+    "2019-10-03": 3
+  },
+  "source_errors": {},
+  "chunk_fingerprints": [
+    {
+      "batch_id": "b_63725baf417668cf97f2fff243672e5afc9aee90caeccae0efb882f66c7d6590",
+      "chunk_checksum": "adae2e8a9b08698b572a40718b881af82584fbe10468b7fd6e1588a755268f3e",
+      "record_count": 3,
+      "event_date": "2019-10-03"
+    }
+  ],
+  "registered_to_bronze": false,
+  "manifest_sha256": "57e2d6e97efeaae6573f867fbc198b25f0dcdf9b2c79da44e3c4873371af769e",
+  "retry_stable": true,
+  "retry_manifest_sha256": "57e2d6e97efeaae6573f867fbc198b25f0dcdf9b2c79da44e3c4873371af769e"
+}

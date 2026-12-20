@@ -1,0 +1,17 @@
+{
+  "input": "tests/fixtures/multi.csv",
+  "download_bytes": 717,
+  "raw_bytes": 717,
+  "raw_sha256": "ace6b33d9c12f994bab837946788b97d75cc381ad12327ca4e4545da02dcb69c",
+  "logical_records": 7,
+  "event_type_counts": {
+    "view": 3,
+    "cart": 2,
+    "purchase": 2
+  },
+  "missing_counts": {},
+  "bad_field_count": 0,
+  "invalid_time": 0,
+  "min_event_time_utc": "2019-10-03T08:00:00+00:00",
+  "max_event_time_utc": "2019-10-03T08:04:00+00:00"
+}

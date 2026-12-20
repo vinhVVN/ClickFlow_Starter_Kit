@@ -1,0 +1,73 @@
+{
+  "source_id": "cosmetics",
+  "scope": "first_logical_records_sample",
+  "input_filename": "cosmetics.csv",
+  "spark_version": "3.5.7",
+  "logical_records": 3,
+  "missing_counts": {
+    "event_time": 0,
+    "event_type": 0,
+    "product_id": 0,
+    "category_id": 0,
+    "category_code": 0,
+    "brand": 0,
+    "price": 0,
+    "user_id": 0,
+    "user_session": 0
+  },
+  "event_type_counts": {
+    "cart": 1,
+    "remove_from_cart": 1,
+    "view": 1
+  },
+  "price_decimal_18_4": {
+    "unparseable": 0,
+    "negative": 0,
+    "min": "100.0000",
+    "max": "100.0000",
+    "p50_p95": [
+      "100.0000",
+      "100.0000"
+    ]
+  },
+  "keys": {
+    "user_id": {
+      "distinct_nonempty": 1,
+      "max_events_per_key": 3,
+      "p50_p95": [
+        3,
+        3
+      ],
+      "top_5_key_event_counts": [
+        3
+      ]
+    },
+    "user_session": {
+      "distinct_nonempty": 1,
+      "max_events_per_key": 3,
+      "p50_p95": [
+        3,
+        3
+      ],
+      "top_5_key_event_counts": [
+        3
+      ]
+    },
+    "product_id": {
+      "distinct_nonempty": 1,
+      "max_events_per_key": 3,
+      "p50_p95": [
+        3,
+        3
+      ],
+      "top_5_key_event_counts": [
+        3
+      ]
+    }
+  },
+  "repeated_content": {
+    "identical_field_groups": 0,
+    "extra_records_in_groups": 0
+  },
+  "etl02_reconciliation": null
+}

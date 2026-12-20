@@ -1,0 +1,165 @@
+{
+  "task": "ETL07",
+  "status": "PASS",
+  "scope": "REAL_COSMETICS_LOCAL_PILOT",
+  "timestamp_utc": "2026-12-19T10:54:09.607137+00:00",
+  "spark_app_id": "local-1797677392077",
+  "spark_version": "3.5.7",
+  "lakehouse": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl07_real_pilot_20261219T103304Z/lakehouse",
+  "input_table": "bronze.events",
+  "output": "CANDIDATE_DATAFRAMES_ONLY",
+  "manifest_status_unchanged": true,
+  "batch_ids": [
+    "b_5cd334e58beae87cb8393822d91d9c546f7503b1b43936fae770eb9f3de129e9"
+  ],
+  "manifests": [
+    {
+      "batch_id": "b_5cd334e58beae87cb8393822d91d9c546f7503b1b43936fae770eb9f3de129e9",
+      "record_count": 50000,
+      "source_id": "cosmetics",
+      "source_file_id": "25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+      "source_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl07_real_pilot_20261219T103304Z/lakehouse/source/cosmetics/2019-Nov.csv",
+      "event_date": "2019-11-01",
+      "ingestion_mode": "historical",
+      "status": "BRONZE_READY"
+    }
+  ],
+  "counts": {
+    "input": 50000,
+    "valid": 50000,
+    "rejected": 0
+  },
+  "by_source": [
+    {
+      "source_id": "cosmetics",
+      "input": 50000,
+      "valid": 50000,
+      "rejected": 0,
+      "valid_price_invalid": 0,
+      "valid_session_missing": 40,
+      "category_parse_errors": 0,
+      "brand_unknown": 19208,
+      "category_unknown": 49146
+    }
+  ],
+  "valid_event_types": [
+    {
+      "source_id": "cosmetics",
+      "event_type": "cart",
+      "count": 13260
+    },
+    {
+      "source_id": "cosmetics",
+      "event_type": "purchase",
+      "count": 3264
+    },
+    {
+      "source_id": "cosmetics",
+      "event_type": "remove_from_cart",
+      "count": 9921
+    },
+    {
+      "source_id": "cosmetics",
+      "event_type": "view",
+      "count": 23555
+    }
+  ],
+  "silver_schema": [
+    [
+      "event_id",
+      "string"
+    ],
+    [
+      "source_id",
+      "string"
+    ],
+    [
+      "event_time",
+      "timestamp"
+    ],
+    [
+      "event_date",
+      "date"
+    ],
+    [
+      "event_type",
+      "string"
+    ],
+    [
+      "product_id",
+      "bigint"
+    ],
+    [
+      "category_id",
+      "bigint"
+    ],
+    [
+      "category_code",
+      "string"
+    ],
+    [
+      "brand",
+      "string"
+    ],
+    [
+      "price",
+      "decimal(18,4)"
+    ],
+    [
+      "user_id",
+      "bigint"
+    ],
+    [
+      "user_session",
+      "string"
+    ],
+    [
+      "user_key",
+      "string"
+    ],
+    [
+      "product_key",
+      "string"
+    ],
+    [
+      "session_missing",
+      "boolean"
+    ],
+    [
+      "price_valid",
+      "boolean"
+    ],
+    [
+      "batch_id",
+      "string"
+    ],
+    [
+      "ingested_at",
+      "timestamp"
+    ]
+  ],
+  "fixture_assertions": "NOT_APPLICABLE",
+  "bronze_ingestion": {
+    "batch_id": "b_5cd334e58beae87cb8393822d91d9c546f7503b1b43936fae770eb9f3de129e9",
+    "source_id": "cosmetics",
+    "source_file_id": "25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+    "event_date": "2019-11-01",
+    "ingestion_mode": "historical",
+    "chunk_uri": "file:///home/clickflow/ClickFlow_Starter_Kit/runtime/etl07_real_pilot_20261219T103304Z/lakehouse/staging/cosmetics/historical/b_5cd334e58beae87cb8393822d91d9c546f7503b1b43936fae770eb9f3de129e9.jsonl.gz",
+    "chunk_checksum": "983ddedac9588a24208cd0652de14003f337d8e6b52aab5853974a019cd77200",
+    "record_count": 50000,
+    "before": 0,
+    "inserted": 50000,
+    "after": 50000,
+    "distinct_event_ids": 50000,
+    "source_error_records": 0,
+    "first_ingested_at": "2026-12-19 10:52:47.537962",
+    "last_ingested_at": "2026-12-19 10:52:47.537962",
+    "status": "BRONZE_READY",
+    "action": "INSERT"
+  },
+  "archive_sha256": "25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+  "archive_raw_bytes": 545839412,
+  "archive_logical_records": 4635837,
+  "staged_day": "2019-11-01"
+}

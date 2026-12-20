@@ -1,0 +1,14 @@
+test_event_identity_stable_and_source_separated (test_starter.StarterTests.test_event_identity_stable_and_source_separated) ... ok
+test_invalid_field_count_preserved (test_starter.StarterTests.test_invalid_field_count_preserved) ... ok
+test_machine_contract_and_ddl_consistent (test_starter.StarterTests.test_machine_contract_and_ddl_consistent) ... ok
+test_ml_prefix_and_future_label (test_starter.StarterTests.test_ml_prefix_and_future_label) ... ok
+test_ordered_funnel_late_retry (test_starter.StarterTests.test_ordered_funnel_late_retry) ... ok
+test_python_syntax_and_xml_templates (test_starter.StarterTests.test_python_syntax_and_xml_templates) ... ok
+test_stage_budget_fails_without_ready_manifest (test_starter.StarterTests.test_stage_budget_fails_without_ready_manifest) ... ok
+test_stage_chunk_gzip_plain_and_retry (test_starter.StarterTests.test_stage_chunk_gzip_plain_and_retry) ... ok
+test_tied_funnel_does_not_invent_order (test_starter.StarterTests.test_tied_funnel_does_not_invent_order) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.111s
+
+OK
