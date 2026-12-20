@@ -98,8 +98,8 @@ def split(c):
 def read_ready(spark, config, batch_ids):
     """Read named Bronze tables only, verify manifest and identity, fail closed."""
     from pyspark.sql import functions as F
-    require(0 < len(batch_ids) <= 7 and len(set(batch_ids)) == len(batch_ids),
-            "Require one batch (or <=7 isolated fixture batches)")
+    require(0 < len(batch_ids) <= 12 and len(set(batch_ids)) == len(batch_ids),
+            "Require 1–12 batch IDs (bounded driver metadata)")
     for bid in batch_ids: check_bid(bid)
     assert_contract(spark, config)
     m = spark.table("bronze.ingestion_manifest").where(F.col("batch_id").isin(*batch_ids))
@@ -221,3 +221,4 @@ def emit(report, path=None):
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text(json.dumps(report,indent=2,ensure_ascii=False,default=str)+"\n",encoding="utf-8")
     print("ETL07_RESULT "+payload,flush=True)
+
