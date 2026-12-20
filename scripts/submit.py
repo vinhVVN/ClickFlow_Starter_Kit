@@ -36,6 +36,15 @@ def main():
             cmd += ['--deploy-mode',s['deploy_mode'],'--num-executors',str(s['executor_instances']),'--executor-cores',str(s['executor_cores']),'--executor-memory',s['executor_memory']]
             if s.get('event_log_enabled'):
                 cmd+=['--conf','spark.eventLog.enabled=true','--conf','spark.eventLog.dir='+c['storage']['root']+'/spark-events']
+        if a.mode == 'local':
+            cmd += [
+                '--deploy-mode', 'client',
+                '--conf', f'spark.pyspark.driver.python={sys.executable}',
+                '--conf', f'spark.pyspark.python={sys.executable}',
+                '--conf', 'spark.hadoop.fs.defaultFS=file:///',
+                '--conf', 'spark.eventLog.enabled=false',
+            ]
+
         cmd+=[str(job),'--config',str(conf),'--batch-id',a.batch_id]
         print('Submitting:', ' '.join(cmd),flush=True)
         return subprocess.run(cmd,check=False).returncode
