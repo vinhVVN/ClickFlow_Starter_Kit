@@ -1,40 +1,82 @@
-# ClickFlow TV2 — Phase 3A (ETL10 + first part of ETL11/12)
-Code based on the GitHub main tree inspected 20/12/2026, tree 7340a5afdede5287ad427d3d9cd73f77b7c0d2e8.
-Additive files; only common/silver_clean.py is an existing file (change bound from 7 to 12 batch IDs). Back it up and inspect diff before replacing.
-Requires existing working ETL05–09 code including pipelines/silver_events/run_day.py and current cluster config. No installation or reset script.
+# ClickFlow – Giai đoạn 3, Airflow Historical + Incremental (v2)
 
-## Design
-- Keep original CSV identity, 50k chunk sizing, source keys, contract, immutable registration descriptors, all previous data.
-- Prepare a disjoint bounded route with original ETL05/06 local staging and verification; upload only absent source/chunks. Never overwrite HDFS data. Exact compressed SHA checked distributed by Spark before ingestion; existing HDFS raw CSV is checked by size, not read back for hash.
-- 12 chunks/group (max 600k records): one manifest registration MERGE and one Bronze MERGE per group; reuse cleaning, quarantine, metrics, Silver MERGE and coverage checks from run_day.run_silver. One Spark application per range. No assumed speedup.
-- Ready queue: HDFS _ready_ranges / _completed_ranges. The latter is an operational marker, not a Gold publish state. Retry is safe through Delta manifest/event ID. Only one writer, use the same worker and runner; never run older Bronze/replay jobs concurrently.
-- Airflow example is a real scheduled two-task TV2 ingestion DAG (paused initially); it is not yet the final cross-owner DAG. Source plan picks the next approved local CSV route, queue runner processes earliest pending range. Configure actual Airflow execution environment before enabling.
-- Replay route is not queued as batch. Kafka & final publish/ML integration are subsequent work and not included here.
+## Phạm vi
+- Dữ liệu Cosmetics 5 file CSV: 2019-Oct, 2019-Nov, 2019-Dec, 2020-Jan, 2020-Feb.
+- Không thay contract, table, host, Spark 3.5.7/Delta đang chạy. Giữ đúng bản code ETL05–09 từ repo đang hoạt động.
+- Historical: Oct 1–31, Nov 2–30 (Nov 1 đã hoàn thành 119114, 3 batch), Dec 1–31, Jan 1–31, Feb 1–24. Historical audit yêu cầu coverage [2019-10-01, 2020-02-25).
+- Incremental: Feb 25, 26, 27 mỗi lịch một route. Final audit yêu cầu coverage đến 2020-02-28 exclusive và historical+incremental+reserved replay = exact raw counts.
+- Feb 28–29 staged on HDFS nhưng KHÔNG nạp vào Bronze/Silver bằng batch; dành Kafka replay (ETL13–14). Chưa triển khai Kafka và các job TV3/TV4/Gold publish trong ZIP này.
+- Chỉ hai file đã có trong bộ 3A được cập nhật: common/silver_clean.py, pipelines/silver_events/run_range.py. Không có installer, không reset HDFS hoặc Delta. Bản mới không dùng DAG/queue của 3A. Nếu từng chạy 3A và có queue cũ, preflight dừng; không xóa queue/descriptor để sửa.
+- Không chạy nhiều writer cùng lúc, kể cả job cũ hoặc Kafka. Dùng Airflow pool 1 slot + lock local trên cf-worker2. SQLite/SequentialExecutor/standalone chỉ phù hợp demo lab một máy, không phải cấu hình production.
 
-## First run: on cf-worker2 repo root, with existing active Spark environment
+## 1. Trên cf-worker2 (giữ môi trường Spark đã chạy)
 ```bash
-set -o pipefail
-export CLICKFLOW_DRIVER_HOST="$(tailscale ip -4)"
-mkdir -p results/phase3 runtime
-RAW="$PWD/runtime/etl07_real_pilot_20261219T103304Z/lakehouse/source/cosmetics/2019-Nov.csv"
-python -m ingestion.prepare_range --input "$RAW" --source-id cosmetics \
- --from-date 2019-11-02 --to-date 2019-11-07 --mode historical \
- --exclude-invalid-time \
- --expected-sha256 25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755 \
- --expected-records 4635837 2>&1 | tee results/phase3/prepare_nov02_07.log
-python -m orchestration.run_next_range 2>&1 | tee results/phase3/range_nov02_07.log
+cd ~/ClickFlow_Starter_Kit
+mkdir -p data/cosmetics runtime results/phase3
+cp common/silver_clean.py runtime/silver_clean_before_phase3_v2.py
+unzip -o ~/ClickFlow_GiaiDoan3_Airflow_5Thang.zip -d .
+ln -s "$PWD/runtime/etl07_real_pilot_20261219T103304Z/lakehouse/source/cosmetics/2019-Nov.csv" data/cosmetics/2019-Nov.csv
 ```
-Prior Nov 1 route must have included any unknown-time records exactly once; the remaining routes exclude them. Verify monthly final reconciliation against raw count. No new raw upload because Nov CSV already exists on HDFS.
-Do not mix the old day route with any new overlapping date routes. Do not run the new range before verify/transfer passes.
-Expected RANGE_PREPARED, RANGE_START, RANGE_GROUP, RANGE_RESULT, RANGE_PASS and RANGE_QUEUE_COMPLETE only after real success. For first route, compare final coverage to Nov 8 exclusive (no gap). Actual counts are not known in advance.
-If interrupted, rerun same queue runner. Existing source/chunks/Delta data are retained. If existing remote bytes conflict, stop and inspect; do not delete/reset.
+Chỉ dùng ln -s nếu file đích chưa tồn tại và file nguồn còn đúng. Trên Windows dùng scp bốn file còn thiếu vào data/cosmetics (không gửi lại Nov nếu đã có). Tên phải đúng.
+```bash
+ls -lh data/cosmetics/
+df -h .
+hdfs dfsadmin -report | grep -E 'DFS Remaining|Live datanodes'
+yarn node -list
+python -m unittest discover -s tests -p test_phase3_cosmetics.py -v
+```
 
-## Airflow (after first range passes)
-Copy configs/phase3_routes.example.json to runtime/phase3_routes.json only if route 02–07 passed and 08–29 is not already staged under another mapping.
-Nov 30 reserved for Kafka replay; no historical/incremental duplicate.
-Set CF_PREPARE_RUNNER, CF_RANGE_RUNNER in actual scheduler/task process environment to commands executing in the repo on cf-worker2, with Spark Python, Hadoop conf, and CLICKFLOW_DRIVER_HOST.
-Deploy orchestration/dags/clickflow_silver_dag.py to actual Airflow DAG folder; inspect import errors and one manual run before unpausing. No open Internet ports or secret copying.
-For final DAG ETL12 integrate owner-provided build_sessions, build_gold_analytics, features/predict and validated publication only after these entrypoints are implemented. Do not publish incomplete Gold.
+## 2. Ghi lại môi trường chạy Spark
+Khi vẫn đang ở môi trường Spark đã dùng hôm trước:
+```bash
+{
+  printf 'export CF_SPARK_PYTHON=%q\n' "$(command -v python)"
+  for k in PATH SPARK_HOME HADOOP_HOME HADOOP_CONF_DIR YARN_CONF_DIR JAVA_HOME; do
+    if [[ -v $k ]]; then printf 'export %s=%q\n' "$k" "${!k}"; fi
+  done
+} > runtime/phase3.env
+python --version
+```
+Airflow dùng venv riêng. Nếu Python hiện tại không từ 3.8–3.12, chọn Python hỗ trợ (ưu tiên 3.10–3.12 đã có). Không nâng/hạ Python Spark chỉ để cài Airflow.
+```bash
+python -m venv ~/.venvs/clickflow-airflow
+source ~/.venvs/clickflow-airflow/bin/activate
+PY_MINOR="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+pip install "apache-airflow==2.10.5" --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-${PY_MINOR}.txt"
+airflow version
+```
+Nếu nhóm đã có Airflow đang chạy, phối hợp owner để dùng scheduler đó; không chạy hai DAG writer cùng lúc.
+## 3. Airflow lab (cf-worker2)
+```bash
+export AIRFLOW_HOME="$HOME/airflow-clickflow"
+export AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+export AIRFLOW__WEBSERVER__WEB_SERVER_HOST=127.0.0.1
+export AIRFLOW__WEBSERVER__WEB_SERVER_PORT=8091
+mkdir -p "$AIRFLOW_HOME/dags"
+cp orchestration/dags/clickflow_cosmetics_dags.py "$AIRFLOW_HOME/dags/"
+airflow db migrate
+airflow pools set clickflow_writer 1 "Single ClickFlow Delta writer"
+airflow variables set clickflow_phase3_runner "$PWD/orchestration/phase3_worker.sh"
+airflow dags list-import-errors
+airflow standalone
+```
+Keep terminal/service running. On Windows:
+```powershell
+ssh -N -L 8091:127.0.0.1:8091 clickflow@100.97.183.21
+```
+Open http://127.0.0.1:8091. Use standalone admin credentials locally; never screenshot the password. In UI unpause and trigger clickflow_cosmetics_historical once; leave incremental paused until historical audit PASS. CLI in another terminal with same env: airflow dags unpause clickflow_cosmetics_historical; airflow dags trigger clickflow_cosmetics_historical.
+After history PASS unpause clickflow_cosmetics_incremental; it automatically processes next day once every 15 minutes (three routes in order). Long running tasks cannot overlap. When incremental audit PASS pause it; reserved replay stays untouched.
 
-## Validation status of this kit
-Python compilation passed. Pure-Python fixture ETL05 staging stable IDs and SHA, ETL06 descriptor construction, and ETL09 contiguous coverage tested (3 cosmetics records, two chunks). Spark/YARN/Delta and Airflow execution not tested in this workspace (no PySpark/Airflow/HDFS). Must validate on group's cluster. No claims of performance or completion.
+## 4. Design and recovery
+stage_month.py reads raw CSV once for SHA256 and once for streaming parse (not 5 full parses); February gets all disjoint routes during one parsing pass. Gzip chunks retain exact previous identity and SHA bytes.
+phase3_cosmetics.py transfers each raw CSV to HDFS once, reads back SHA256 once (integrity, not another upload), verifies local staging and transfers missing compressed chunks; immutable descriptors and manifests are never overwritten. Marker only published after transfer.
+run_range.py groups <=12 chunks (up to 600000 rows), Spark on YARN with existing resources, verifies distributed compressed file hashes, one Bronze MERGE per group, reuses run_day.run_silver including DQ, source coverage. No assumed speedup, no new schema.
+audit_cosmetics.py reconciles preserved Nov 1 and five months via event ID (valid and quarantine exact partition of Bronze), manifest rows, and exclusive coverage. Logs monthly counts. DONE markers written only after Spark returns success. Retry same Airflow failed task with preserved data; never reset database, delete HDFS directories/markers, or edit plan after staging. Partial writes of a group are safe to retry with the stable IDs. If mismatch, stop and inspect log.
+Airflow does not store raw events or perform transformations; it starts the worker commands. February replay marker stays in HDFS ready but not in done.
+When user changes dataset source, ML config still source_id=multi_category; TV4/leader must explicitly agree and adjust it. Sum raw bytes measured by preflight; five-month data may not meet original 5 GB requirement.
+
+## 5. Acceptance evidence
+Airflow Graph and task logs; actual Spark/YARN application ID and executor hosts; COSMETICS_AUDIT_PASS plus monthly counts & source_progress; one incremental scheduled run; final full vs incremental benchmark later.
+TV3/TV4 read Silver via shared catalog, not CSV. Keep old WBS PASS separate from final all-month/replay completion.
+Validation in authoring workspace: Python compile and shell syntax pass; 3 pure Python staging tests pass (leap month, identical IDs and compressed checksums compared to prior stage_source, legacy exclusion, reject off-month rows). No Spark/YARN/HDFS/Airflow running in authoring workspace. Actual cluster pass required.

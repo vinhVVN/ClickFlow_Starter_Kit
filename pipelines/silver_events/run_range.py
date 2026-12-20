@@ -2,7 +2,7 @@
 Reuse ETL07–09 cleaning, quarantine, metrics and coverage. Single writer only.
 """
 import json
-from datetime import date
+from datetime import date, timedelta
 from functools import reduce
 from time import monotonic
 
@@ -181,6 +181,15 @@ def main():
             print("RANGE_GROUP "+json.dumps({"group":i//GROUP_CHUNKS+1,**b,"silver":s,"total":totals}),flush=True)
         require(totals["input"]==stage["selected_records"]==totals["valid"]+totals["rejected"],
                 "Range totals differ")
+        # On the final group a complete route must be covered. October backfill
+        # can remain disjoint until its final group meets the existing Nov-01 interval.
+        lo, hi = stage["range"]
+        progress = spark.table("silver.source_progress").where(F.col("source_id")==stage["source_id"]).select(
+            F.date_format("coverage_start","yyyy-MM-dd").alias("lo"),
+            F.date_format("complete_through","yyyy-MM-dd").alias("hi")).take(2)
+        require(len(progress)==1 and progress[0].lo<=lo and
+                progress[0].hi >= (date.fromisoformat(hi)+timedelta(days=1)).isoformat(),
+                "Range stored but contiguous coverage not proven")
         print("RANGE_RESULT "+json.dumps({**totals,"source":stage["source_id"],"range":stage["range"],
               "mode":stage["mode"],"app_id":spark.sparkContext.applicationId,"seconds":round(monotonic()-t,2)}),flush=True)
         print("RANGE_PASS",flush=True)
