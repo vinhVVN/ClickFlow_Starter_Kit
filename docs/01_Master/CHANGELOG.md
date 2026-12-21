@@ -1,4 +1,47 @@
 # CHANGELOG
+## 21/12/2026 — TV4 EPP session adapter local
+- Thêm `machine_learning/epp_session_adapter.py`: tái tạo session_key theo công thức TV3 từ fact_events để nối event với fact_sessions; không chia lại session, giữ source namespace và loại event thiếu session khỏi mapping.
+- `tests/integration/test_epp_session_adapter.py`: 2 test methods PASS (10.132s), kiểm tra hash chính xác, cách ly nguồn, cờ session_missing và khóa session không tồn tại. Chưa chạy dữ liệu thật/cluster.
+
+## 21/12/2026 — TV4 EPP pipeline local
+- Thêm `machine_learning/epp_pipeline.py`, ghép split, daily popularity, prefix, f14 và labels; nhận session/mapping đã bàn giao, trả features + audit + popularity, chưa ghi Delta.
+- `tests/integration/test_epp_pipeline.py`: 1 test xuyên suốt PASS (44.815s), fixture 2 session × T=2..8; feature 1/0, f14 và audit đúng. Log local nằm trong `runtime/epp_cosmetics/checks/`.
+- Chưa chạy YARN, Silver thật hoặc Delta. Session/mapping chưa bàn giao; schema Gold trong contract là T=3/10 feature, khác flow EPP v4 Cosmetics/f14 nên writer cần thống nhất schema trước.
+
+## 21/12/2026 — TV4 EPP labels local
+- Thêm `machine_learning/epp_labels.py`: gán label 1/0/NULL sau cutoff, kiểm tra lại split/coverage/finalization và độ đầy đủ mapping bằng event_count/thời gian Silver; giữ nguyên f14/metadata, không chia lại session hoặc ghi Delta.
+- `tests/integration/test_epp_labels.py`: 5 test methods PASS (74.565s), 56 dòng đủ T=2..8 giữ nguyên vector/metadata; đối soát nhãn 35 dòng với hàm notebook, chạy lại giống hệt. Có coverage biên microsecond, dữ liệu thiếu, source isolation, khóa/mapping sai và purchase trước/tại cutoff.
+- Lần đầu lỗi adapter Spark→Pandas timestamp trong test; sửa chuyển fixture qua chuỗi UTC, không đổi module/dependency. Log cuối tại `runtime/epp_cosmetics/checks/epp_labels_local_20261221.log`; báo cáo/lệnh chạy tại `machine_learning/docs/ML11_epp_labels_local_report.md`.
+- Thực chạy local[2], Spark 3.5.7 / Java 11 / Python 3.11.17 / Pandas 3.0.6; còn cảnh báo native Hadoop fallback/ResourceWarning socket. Chưa kiểm thử Python 3.10, dữ liệu thật, cluster hoặc Delta; chưa nghiệm thu ML11.
+
+## 21/12/2026 — TV4 EPP f14 local
+- Thêm `machine_learning/epp_features.py`: ghép daily popularity theo nguồn/product/ngày bắt đầu phiên; tổng hợp 14 feature DOUBLE đúng thứ tự, LEFT JOIN giữ cart-only, giữ NULL/dwell và weekday theo notebook. Không tạo label, train hoặc ghi Delta.
+- Thay các cột metadata trùng tên feature (đặc biệt view_count toàn phiên từ Silver) bằng giá trị tính lại từ prefix; không dùng thống kê cuối phiên làm vector. Kiểm tra khóa trùng, số tương tác/cutoff, event ngoài prefix và timestamp kế tiếp sai.
+- `tests/integration/test_epp_features.py`: 3 test methods PASS (38.614s). Đối soát hàm notebook trực tiếp: 15 dòng × 14 cột, đủ T=2..8, NULL khớp, sai số <1e-9. Có cart-only, ID thiếu/blank, duration=0, microsecond, tie, qua nửa đêm, weekday/weekend, BIGINT, lookup thiếu, input rỗng và các lỗi đầu vào.
+- Lệnh: `JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 SPARK_LOCAL_IP=127.0.0.1 PYSPARK_PYTHON=/home/nvbao/miniconda3/envs/cvision/bin/python /home/nvbao/miniconda3/envs/cvision/bin/python -B -m unittest discover -s tests/integration -p test_epp_features.py -v`.
+- Chạy fixture local[2] ngoài sandbox được phê duyệt cho socket localhost, Spark 3.5.7 / Java 11 / Python 3.11 cvision; có cảnh báo native Hadoop fallback/ResourceWarning socket. Chưa kiểm thử Python 3.10, dữ liệu thật, cluster hoặc Delta; chưa nghiệm thu ML11.
+
+## 21/12/2026 — TV4 EPP training prefixes local
+- Thêm `machine_learning/epp_prefix.py`: nhận event/session/mapping có sẵn, chỉ xuất Cosmetics có split hợp lệ tại T=2..8; trả prefix_events, observations và audit. Không chia lại session, gán label hoặc ghi Delta.
+- Đếm tương tác theo từng timestamp để nhận biết T cắt giữa nhóm đồng thời; không dùng event_id để suy diễn thứ tự hành vi. Loại purchase trước/tại cutoff; giữ cart-only và event khác ID dù trùng nội dung. Dwell dùng timestamp kế tiếp khác hiện tại, đã nằm trong prefix.
+- `tests/integration/test_epp_prefix.py`: 3 test methods PASS (36.461s), đối soát trực tiếp hàm notebook về mẫu hợp lệ/cutoff/tập event, view/cart/remove counts và dwell; kiểm tra future mutation/repartition, empty, split NULL, source isolation, schema/mapping trùng/sai.
+- Lệnh: `JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 SPARK_LOCAL_IP=127.0.0.1 PYSPARK_PYTHON=/home/nvbao/miniconda3/envs/cvision/bin/python /home/nvbao/miniconda3/envs/cvision/bin/python -B -m unittest discover -s tests/integration -p test_epp_prefix.py -v`.
+- Đã sửa lỗi truyền tuple vào Spark isin và chuẩn hóa datetime collect theo timezone máy về UTC trong oracle test. Kết quả cuối PASS trên local[2], Spark 3.5.7 / Java 11 / Python 3.11 cvision. Cảnh báo native Hadoop fallback/ResourceWarning socket còn từ runtime. Chưa kiểm thử Python 3.10, dữ liệu thật, cluster hoặc đầy đủ f14; chưa nghiệm thu ML11.
+
+## 21/12/2026 — TV4 EPP daily popularity local
+- Thêm `machine_learning/epp_popularity.py`: nhận events, sessions và mapping event→session được bàn giao; tính tỷ lệ view strict trước ngày bắt đầu phiên, tách source, giữ BIGINT product ID của Silver (hỗ trợ STRING cho mẫu notebook).
+- Giữ lịch sử [01/10/2019, 01/03/2020), bổ sung ngày cần tra cứu trước Window cumulative; view thiếu product vẫn đóng góp mẫu số như notebook. Không collect full data, tạo session hoặc ghi Delta.
+- Thêm `tests/integration/test_epp_popularity.py`: 4 test methods PASS (27.645s), gồm đối soát hàm Pandas trích trực tiếp từ notebook với sai số <1e-9, same-day/future mutation, ngày thiếu dữ liệu, qua nửa đêm, source isolation, empty/BIGINT, schema và mapping sai/trùng.
+- Lệnh: `JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 SPARK_LOCAL_IP=127.0.0.1 PYSPARK_PYTHON=/home/nvbao/miniconda3/envs/cvision/bin/python /home/nvbao/miniconda3/envs/cvision/bin/python -B -m unittest discover -s tests/integration -p test_epp_popularity.py -v`.
+- Chạy local[2] ngoài sandbox được phê duyệt cho socket localhost, Spark 3.5.7 / Java 11 / Python 3.11 cvision. Có cảnh báo native Hadoop fallback/ResourceWarning socket. Chưa kiểm thử Python 3.10, dữ liệu thật hoặc cluster; chưa nghiệm thu ML11.
+
+## 21/12/2026 — TV4 EPP split local
+- Thêm `machine_learning/epp_config.py` theo nội dung người dùng duyệt: Cosmetics, f14, T=2..8, split tháng 10–12/2019 / tháng 1/2020 / tháng 2/2020.
+- Thêm `machine_learning/epp_split.py`: nhận session có sẵn, gán split và lý do loại, kiểm tra UTC/schema/unique keys, coverage và đóng nhãn +30 phút. Không chia lại session, không tạo label 0/1 hoặc ghi Delta.
+- Fixture `tests/integration/test_epp_split.py`: 3 test methods PASS (16.208s) trên Spark 3.5.7, Java 11, Python 3.11 môi trường cvision, local[2]. Chưa kiểm thử Python 3.10 theo pin dự án hoặc cluster.
+- Lệnh: `JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 SPARK_LOCAL_IP=127.0.0.1 PYSPARK_PYTHON=/home/nvbao/miniconda3/envs/cvision/bin/python /home/nvbao/miniconda3/envs/cvision/bin/python -B -m unittest discover -s tests/integration -p test_epp_split.py -v`.
+- Lần chạy trong sandbox bị chặn socket Java gateway; chạy lại ngoài sandbox được phê duyệt và PASS. Có cảnh báo native Hadoop fallback và ResourceWarning socket từ runtime PySpark. Không sửa notebook, contract hoặc bảng cluster.
+
 ## v1.0 — 14/12/2026 (thiết kế ứng viên)
 - 6 bộ guide, shared docs, machine schemas, local/cluster config, fixture và starter code.
 - Làm rõ batch/replay ID, nguồn độc lập, session coverage, strict ordered funnel, Gold published snapshots, model registry và training/inference riêng.
@@ -19,3 +62,41 @@ Mọi thay đổi contract/config phải đi cùng test và doc. Không cập nh
 ### TV4 — bổ sung luồng notebook theo yêu cầu
 - Thêm `notebooks/06_feature_label_split_local.ipynb` với code feature/label/split theo từng cell, kết quả trung gian và fixture assertions. Giữ nguyên notebook 01–05; không áp các lựa chọn nghiên cứu khác contract vào bảng production.
 - README ưu tiên notebook để người dùng kiểm tra và chỉnh logic trước khi đồng bộ module. Không thay schema/config hoặc tích hợp Delta.
+
+### 21/12/2026 — Kiểm thử bàn giao TV3 → EPP v4
+- Thêm `tests/integration/test_epp_tv3_handoff.py`: dùng schema Silver TV3, tái tạo `session_key` bằng adapter từ `user_id/user_session`, loại event `session_missing`, rồi chạy pipeline f14/label T=2..8.
+- Local Spark 3.5.7 `local[2]`: **1/1 PASS**; 17 event được mapping, 14 observation eligible, nhãn buyer=1/nonbuyer=0. Chưa chạy YARN, chưa ghi Delta.
+
+### 21/12/2026 — Tạo entrypoint và Delta writer ML11
+- Thêm `machine_learning/jobs/run_epp_features.py` để đọc trực tiếp `silver.fact_events`, `silver.fact_sessions`, `silver.source_progress` và dựng EPP v4.
+- Thêm `machine_learning/epp_gold_writer.py` và `machine_learning/jobs/build_purchase_features.py`: tạo `feature_id`, kiểm tra schema/duplicate và `MERGE` theo khóa. Writer không tự sửa DDL; thiếu schema EPP v4 sẽ fail rõ.
+- Cập nhật writer theo quyết định dùng notebook EPP v4 làm nguồn chuẩn: tự tạo bảng Delta khi target chưa tồn tại; không áp contract v1 vào flow này và không drop/overwrite bảng đang có.
+- Production ML11 khóa một observation T, mặc định `T=5`; thêm `--observation-t` và policy version tự sinh `epp_v4_cosmetics_t05`. Tuning vẫn giữ T=2..8 ở ngoài Gold production.
+- Thêm `machine_learning/epp_tuning.py` và `machine_learning/jobs/tune_epp_t.py`: RandomForest thử T=2..8, chọn theo validation PR-AUC/ROC-AUC, không đọc test; output policy version cho bước khóa production.
+- ML12 EPP: thêm `machine_learning/epp_registry.py` để hash đúng 14 feature + T, lưu artifact không overwrite, MERGE registry theo model version và load đúng một model ACTIVE. Unit test registry 2/2 PASS.
+- ML16 EPP: thêm `machine_learning/epp_validation.py` và test leakage/feature integrity/prediction keys; local Spark 2/2 PASS. Báo cáo tại `machine_learning/docs/ML16_validation_report.md`.
+
+## 20/12/2026 — Notebook chia session nghiên cứu bằng Pandas
+- Theo yêu cầu trực tiếp của người dùng: thêm `machine_learning/notebooks/epp_cosmetics/01_sessionization.ipynb`, chia phiên gốc khi gap > 30 phút; dùng source namespace, giữ record nguồn, tách dòng thiếu khóa/timestamp và không deduplicate theo nội dung.
+- Notebook độc lập, xử lý từng partition, lưu Parquet và manifest vào run riêng; không đổi contract hay bảng production. README phân biệt notebook hoàn thiện với các bản nháp trước đó.
+- Kiểm tra fixture và thực thi các code cell tuần tự bằng Python: PASS. Mẫu thật 1.000 phiên gốc / 5.666 event tạo 1.078 phiên; đọc lại output khớp. Chưa chạy full dataset hoặc Jupyter kernel (sandbox chặn socket).
+
+### 20/12/2026 — Nối chia tập, 14 feature và checkpoint vào notebook Pandas
+- Mở rộng ngay `01_sessionization.ipynb` theo yêu cầu dùng chung file: T=1..20 lượt view; bộ 12 feature dựa trên bài báo + Total Cart/Total Remove; giữ prefix trước mua, loại cutoff tie không xác định được T.
+- Chia Train/Validation/Test theo thời gian đã thống nhất; history 01–07/10 tính popularity. Lưu Parquet sau từng stage, kiểm tra config/input và khôi phục từ checkpoint hoàn tất.
+- Fixture tính tay/leakage/missing/tie/split PASS. Mẫu Cosmetics tạo 1.989 feature rows; rerun CACHE HIT, checkpoint mtime không đổi. Chưa chạy feature full hoặc huấn luyện. Không đổi contract production.
+
+### 20/12/2026 — Chuẩn hóa schema notebook nghiên cứu snake_case_v2
+- Theo yêu cầu đổi toàn bộ tên cột: English snake_case, tên thời gian có UTC/đơn vị, phân biệt original_session_id và session_id; 14 feature và metadata đổi đồng bộ trong cùng notebook.
+- Adapter giữ nguyên schema nguồn; checkpoint/con trỏ version riêng, giữ artifact v1. Sửa thứ tự cell tạo sample và biến xem chi tiết để chạy từ đầu không NameError.
+- Chạy toàn bộ code cell bằng Python và fixture: PASS. Mẫu 1.989 feature rows; đối chiếu toàn bộ bảng events/sessions/features v1-v2 sau rename bằng assert_frame_equal: PASS. Rerun không ghi lại checkpoint. Chưa chạy full dataset; không đổi contract production.
+
+### 20/12/2026 — Cấu hình nơi lưu checkpoint notebook
+- Gom CACHE_ROOT, FEATURE_ROOT và tên thư mục session/split/popularity/features vào cell cấu hình; hỗ trợ đường dẫn tương đối hoặc tuyệt đối và feature store riêng gắn với session run.
+- Tách con trỏ checkpoint sample/full, tương thích con trỏ cũ khi đúng mode; in đường dẫn thực tế trong notebook. Không di chuyển hay ghi đè cache cũ.
+- Kiểm tra khôi phục đường dẫn mặc định và luồng end-to-end mẫu trên thư mục tùy chỉnh: PASS, 1.989 feature rows. Giữ RUN_ALL_PARTITIONS của người dùng; chưa chạy full feature.
+
+### 20/12/2026 — Train đủ tháng 10–12 và Popularity theo lịch sử ngày
+- Cập nhật notebook theo yêu cầu: Train từ 01/10; Validation tháng 1, Test tháng 2. Thay warm-up cố định bằng count view theo ngày và lookup strict trước ngày bắt đầu phiên, source riêng; ngày đầu popularity=0.
+- Giữ checkpoint chia phiên; split/popularity/feature mới vào features_v3_daily với implementation v3_1, không sửa artifact cũ.
+- Fixture no-leakage/14 feature/split PASS; chạy sample 2.129 feature rows, rerun CACHE HIT. Lookup cộng dồn đối chiếu trực tiếp dữ liệu thật PASS. Chưa chạy feature full/model; giữ cấu hình full của người dùng.
