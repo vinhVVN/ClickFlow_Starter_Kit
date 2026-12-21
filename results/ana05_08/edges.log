@@ -1,0 +1,12 @@
+26/12/20 03:42:08 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/20 03:42:11 INFO SparkContext: Running Spark version 3.5.7
+PASS Blank session excluded, product retained
+PASS Metadata tie, missing fields, last known brand, unknown category
+PASS Strict ties at both funnel steps
+PASS Repeated events counted once per pair, earliest valid steps
+PASS Both coverage boundaries exclude censored pairs from both Gold metrics
+PASS Four rates NULL on zero denominators
+PASS Any cart differs from ordered cart, cart without view
+PASS Equal or earlier purchase cannot convert cart, remove separate
+PASS Daily/category reconciliation
+PASS Coverage-only advance finalizes exactly one session at 30 minutes

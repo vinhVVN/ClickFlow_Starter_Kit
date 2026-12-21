@@ -1,0 +1,50 @@
+ClickFlow TV3 | base ba670666ff41b4adf0135eaaf369bd374df1f8f6 | 2026-12-18
+Local Spark 3.5.7 / Delta 3.3.2 via --jars / Scala 2.12 / Python 3.12.16 / Java 21 / local[2]
+Local environment differs from proposed Java 11 and Python 3.10 cluster. No YARN or production data.
+d866e95611603c5a20bffcea302b1894c053c764807d194eade3958b110c19f2  contracts/tables.json
+7465a6ab539c56ea20fb513e7c2941e7bf296519f4dbf628310335aa2f41e704  contracts/create_tables.sql
+test_corrupt_chunk_is_rejected (test_etl05.ETL05Tests.test_corrupt_chunk_is_rejected) ... ok
+test_disjoint_routes_and_invalid_time_once (test_etl05.ETL05Tests.test_disjoint_routes_and_invalid_time_once) ... ok
+test_evidence_no_clobber (test_etl05.ETL05Tests.test_evidence_no_clobber) ... ok
+test_http_fetch_and_reuse_no_overwrite (test_etl05.ETL05Tests.test_http_fetch_and_reuse_no_overwrite) ... ok
+test_invalid_field_preserved_and_partial_not_ready (test_etl05.ETL05Tests.test_invalid_field_preserved_and_partial_not_ready) ... ok
+test_local_download_adopt_and_wrong_digest (test_etl05.ETL05Tests.test_local_download_adopt_and_wrong_digest) ... ok
+test_verify_retry_and_namespace (test_etl05.ETL05Tests.test_verify_retry_and_namespace) ... ok
+test_contract (test_etl06_prepare.ETL06PrepareTests.test_contract) ... ok
+test_invalid_fixture (test_etl06_prepare.ETL06PrepareTests.test_invalid_fixture) ... ok
+test_prepare_and_conflict (test_etl06_prepare.ETL06PrepareTests.test_prepare_and_conflict) ... ok
+test_event_identity_stable_and_source_separated (test_starter.StarterTests.test_event_identity_stable_and_source_separated) ... ok
+test_invalid_field_count_preserved (test_starter.StarterTests.test_invalid_field_count_preserved) ... ok
+test_machine_contract_and_ddl_consistent (test_starter.StarterTests.test_machine_contract_and_ddl_consistent) ... ok
+test_ml_prefix_and_future_label (test_starter.StarterTests.test_ml_prefix_and_future_label) ... ok
+test_ordered_funnel_late_retry (test_starter.StarterTests.test_ordered_funnel_late_retry) ... ok
+test_python_syntax_and_xml_templates (test_starter.StarterTests.test_python_syntax_and_xml_templates) ... ok
+test_stage_budget_fails_without_ready_manifest (test_starter.StarterTests.test_stage_budget_fails_without_ready_manifest) ... ok
+test_stage_chunk_gzip_plain_and_retry (test_starter.StarterTests.test_stage_chunk_gzip_plain_and_retry) ... ok
+test_tied_funnel_does_not_invent_order (test_starter.StarterTests.test_tied_funnel_does_not_invent_order) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.616s
+
+OK
+scripts/verify_ana04.py
+PASS ANA03 9/9 TV3 Delta schemas
+PASS 6 published view schemas
+PASS 10/10 canonical ETL04 keys
+PASS 5 session-product pairs
+PASS reference oracle 4/3/1 and 2 abandoned
+PASS 17 fields in contract order and types
+PASS 4 finalized sessions, counts, duration, source isolation
+PASS read by batch, three sessions and four transitions
+PASS exact 30min boundary, insufficient and missing coverage
+PASS left boundary +1s censored
+PASS rejected duplicate Silver event_id
+PASS Unicode, blank session, tie and adjacency excluded
+PASS E11 brings back both old events from S2
+PASS same batch retry, read only
+PASS reference oracle after E11 4/3/2 and 1 abandoned
+PASS affected S2 matches full rebuild
+PASS ANA04 did not publish ANA05 data
+scripts/verify_ana04_scale.py
+Synthetic Silver JSON UTF-8 bytes (no separators between rows) 129188900
+PASS 250000 events / 50000 cross-day sessions / 200000 transitions / 2 batches

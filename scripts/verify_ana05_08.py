@@ -1,0 +1,150 @@
+"""Isolated Spark/Delta integration test for TV3. Collects tiny fixture outputs only."""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from pipelines.sessions.build_sessions import build_sessions, SESSIONS, PAIRS, PRODUCTS
+from pipelines.gold.build_gold_analytics import stage_ana07_08, DAILY, CATEGORY, CART
+from common.identity import session_key
+from pipelines.sessions.reconstruct_sessions import prepare, ordered_events, session_frame, inspect_batch, validate
+from pyspark.sql import SparkSession, functions as F
+from reference_logic import events
+
+
+def check(ok, message):
+    if not ok:
+        raise AssertionError(message)
+    print("PASS", message, flush=True)
+
+
+def verify(s, tmp):
+    spec = json.loads((ROOT/"contracts/tables.json").read_text())["tables"]
+    ddl = (ROOT/"contracts/create_tables.sql").read_text()
+    for stmt in ddl.replace("${ROOT}", tmp.as_uri()).split(";"):
+        if stmt.strip():
+            s.sql(stmt)
+    owned = [k for k,v in spec.items() if v["owner"] == "TV3"]
+
+    def matches(df, name):
+        return [(k, t.upper()) for k,t in df.dtypes] == [(c["name"],c["type"]) for c in spec[name]["columns"]]
+
+    check(len(owned)==9 and all(matches(s.table(k),k) for k in owned), "ANA03 9/9 TV3 Delta schemas")
+    check(all(matches(s.table(k.replace("gold.","gold.v_")),k) for k in owned
+              if k.startswith("gold.")), "6 published view schemas")
+    sample = json.loads((ROOT/"results/etl04/etl04_fixture_sample.json").read_text())
+    rows = sample["rows"]
+    # JSON strings preserve identifiers and decimals until Spark casts them to the contract.
+    def frame(data):
+        path = tmp / "fixture.json"
+        path.write_text(json.dumps(data))
+        return s.read.option("multiLine",True).json(str(path)).select(*[
+            F.col(c["name"]).cast(c["type"]).alias(c["name"]) for c in spec["silver.fact_events"]["columns"]])
+
+    def insert(df, name):
+        df.write.mode("append").insertInto("silver."+name)
+
+    insert(frame(rows), "fact_events")
+    s.sql("""INSERT INTO silver.source_progress SELECT source_id, timestamp'2019-10-03 00:00:00',
+        timestamp'2019-10-04 00:00:00', timestamp'2019-10-04 00:01:00'
+        FROM silver.fact_events GROUP BY source_id""")
+    progress = s.table("silver.source_progress")
+    raw = s.table("silver.fact_events")
+    out = ROOT / "results/ana05_08"
+    out.mkdir(parents=True, exist_ok=True)
+    original = rows[0]["batch_id"]
+
+    def snapshot(batch):
+        data = {}
+        for name in [SESSIONS, PRODUCTS, PAIRS, DAILY, CATEGORY, CART]:
+            df = s.table(name)
+            if name.startswith("gold."):
+                df = df.where(F.col("run_id") == batch)
+            values = df.orderBy(*spec[name]["key"]).collect()
+            keys = [tuple(x[k] for k in spec[name]["key"]) for x in values]
+            check(matches(df, name) and len(set(keys)) == len(values), name + " schema and unique keys")
+            data[name] = [x.asDict() for x in values]
+        return data
+
+    def run(batch, label, late=False):
+        report = build_sessions(s, batch)
+        print(label, report, flush=True)
+        check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
+              == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
+        print(stage_ana07_08(s, batch), flush=True)
+        data = snapshot(batch)
+        (out/(label+".json")).write_text(json.dumps(data, default=str, indent=2)+"\n")
+        sessions = {x["user_key"]: x for x in data[SESSIONS]}
+        expected = {"multi_category:1":(3,120,1,1,0,1,1), "multi_category:2":(2+late,360 if late else 180,1,1,0,int(late),1),
+                    "multi_category:3":(2,240,1,0,0,1,2), "cosmetics:1":(3,120,1,1,1,0,1)}
+        fields = "event_count duration_seconds view_count cart_count remove_count purchase_count unique_products".split()
+        check(len(data[SESSIONS])==4 and all(x["is_finalized"] and not x["is_censored"] and
+              x["has_purchase"]==bool(x["purchase_count"]) for x in data[SESSIONS]) and
+              {k:tuple(x[f] for f in fields) for k,x in sessions.items()}==expected, "ANA05 durations, counts, isolation")
+        check(len(data[PRODUCTS])==3 and len(data[PAIRS])==5 and
+              any(x["product_key"]=="multi_category:102" and x["purchase_count"]==1 and
+                  not x["has_ordered_funnel"] and not x["view_count"] for x in data[PAIRS]),
+              "ANA06 purchase-only retained, wrong product excluded from ordered funnel")
+        for name in (DAILY, CATEGORY):
+            daily = {x["source_id"]:x for x in data[name]}
+            multi = daily["multi_category"]
+            cos = daily["cosmetics"]
+            keys = "viewed_pairs cart_after_view_pairs purchased_after_cart_pairs direct_purchase_pairs".split()
+            check(len(data[name])==2 and [multi[k] for k in keys]==[3,2,1+late,1] and
+                  [cos[k] for k in keys]==[1,1,0,0] and multi["conversion_rate"]==(1+late)/3 and
+                  multi["view_to_cart_rate"]==2/3 and multi["cart_to_purchase_rate"]==(1+late)/2 and
+                  cos["conversion_rate"]==0, f"ANA07 {name} 4/3/{1+late} CR={(1+late)/4} direct=1")
+        carts = {x["source_id"]:x for x in data[CART]}
+        m,c = carts["multi_category"],carts["cosmetics"]
+        check(len(data[CART])==2 and m["cart_pairs"]==2 and m["purchased_after_any_cart_pairs"]==1+late and
+              m["abandoned_pairs"]==1-late and m["abandonment_rate"]==(1-late)/2 and
+              c["cart_pairs"]==c["abandoned_pairs"]==c["remove_pairs"]==c["abandonment_rate"]==1,
+              f"ANA08 abandoned={2-late}/3 remove=1")
+        return data
+
+    initial = run(original, "initial")
+    s.sql(f"INSERT INTO gold.publish_state SELECT 'business','{original}',current_timestamp()")
+    try:
+        stage_ana07_08(s, original)
+    except ValueError as exc:
+        check("immutable" in str(exc), "Reject writes to active run")
+    else:
+        raise AssertionError("Active snapshot was mutable")
+    late = events(ROOT/"tests/fixtures/late_multi.csv","multi_category")[0]
+    insert(frame([dict(rows[4],event_id=late["event_id"],event_type="purchase",
+                       event_time=late["ts"].isoformat(),batch_id="late_test")]),"fact_events")
+    changed = run("late_test","late",True)
+    check(run("late_test","retry",True)==changed,"Retry identical across all six tables, all columns")
+    for name in (DAILY,CATEGORY,CART):
+        visible = s.table(name.replace("gold.","gold.v_")).orderBy(*spec[name]["key"]).collect()
+        check([x.asDict() for x in visible]==initial[name], name+" previous snapshot preserved in view")
+    check(s.table("gold.publish_state").select("run_id").collect()==[(original,)],"No TV3 publication")
+    # Compare the affected session alone against the persisted full refresh.
+    from pipelines.sessions.build_sessions import session_products
+    subset = ordered_events(prepare(s.table("silver.fact_events")), "late_test")
+    affected = session_frame(subset,progress,"late_test")
+    pair = session_products(subset,affected,"late_test")
+    for name,df in ((SESSIONS,affected),(PAIRS,pair)):
+        expected = [x for x in changed[name] if x["session_key"]==next(
+            a["session_key"] for a in changed[SESSIONS] if a["user_key"]=="multi_category:2")]
+        check([x.asDict() for x in df.collect()]==expected, name+" S2 affected history equals full rebuild")
+    print("PASS Delta integration complete")
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory(prefix="clickflow_tv3_") as folder:
+        path = Path(folder)
+        spark = (SparkSession.builder.master("local[2]").appName("ana05-08-fixture")
+                 .config("spark.sql.catalogImplementation","in-memory")
+                 .config("spark.sql.warehouse.dir",(path/"warehouse").as_uri())
+                 .config("spark.sql.extensions","io.delta.sql.DeltaSparkSessionExtension")
+                 .config("spark.sql.catalog.spark_catalog","org.apache.spark.sql.delta.catalog.DeltaCatalog")
+                 .config("spark.sql.session.timeZone","UTC").config("spark.sql.shuffle.partitions","2")
+                 .config("spark.databricks.delta.snapshotPartitions","2").getOrCreate())
+        try:
+            spark.sparkContext.setLogLevel("ERROR")
+            if not spark.sparkContext.master.startswith("local[") or spark.catalog.listTables("default"):
+                raise RuntimeError("Requires an isolated local process")
+            verify(spark,path)
+        finally:
+            spark.stop()

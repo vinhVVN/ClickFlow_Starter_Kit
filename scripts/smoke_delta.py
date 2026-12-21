@@ -16,7 +16,7 @@ def main():
         print('SMOKE PASS: Delta create, MERGE, version 0; path=',path)
         if c['mode']=='cluster':
             import socket
-            hosts=(spark.sparkContext.parallelize(range(48),48).mapPartitions(lambda it: [socket.gethostname()] if next(it,None) is not None else []).distinct().collect())
+            hosts=(spark.sparkContext.parallelize(range(48),48).mapPartitions(lambda it: [socket.gethostname()] if next(iter(it),None) is not None else []).distinct().collect())
             print('Observed task hosts (verify Spark UI too):',hosts)
     finally: spark.stop()
 if __name__=='__main__': main()

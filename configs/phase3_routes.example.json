@@ -1,0 +1,22 @@
+[
+  {
+    "input": "/home/clickflow/ClickFlow_Starter_Kit/runtime/etl07_real_pilot_20261219T103304Z/lakehouse/source/cosmetics/2019-Nov.csv",
+    "source_id": "cosmetics",
+    "from_date": "2019-11-08",
+    "to_date": "2019-11-27",
+    "mode": "historical",
+    "exclude_invalid_time": true,
+    "expected_sha256": "25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+    "expected_records": 4635837
+  },
+  {
+    "input": "/home/clickflow/ClickFlow_Starter_Kit/runtime/etl07_real_pilot_20261219T103304Z/lakehouse/source/cosmetics/2019-Nov.csv",
+    "source_id": "cosmetics",
+    "from_date": "2019-11-28",
+    "to_date": "2019-11-29",
+    "mode": "incremental",
+    "exclude_invalid_time": true,
+    "expected_sha256": "25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+    "expected_records": 4635837
+  }
+]
