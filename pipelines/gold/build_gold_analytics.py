@@ -1,10 +1,11 @@
-"""ANA07–08. Stage three local snapshots only. Publication belongs to TV2."""
+"""ANA07–08. Stage three snapshots only. Publication belongs to TV2."""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from pyspark.sql import functions as F
-from pipelines.sessions.build_sessions import PAIRS, PRODUCTS, SESSIONS, guard, check_frame, require_empty
+from pipelines.sessions.build_sessions import PAIRS, PRODUCTS, SESSIONS, check_frame, require_empty
+from pipelines.sessions.analytics_runtime import guard
 
 C = F.col
 DAILY = "gold.funnel_daily"
@@ -47,8 +48,9 @@ def abandonment(frame, batch):
     ).select(F.lit(batch).alias("run_id"), "*", ratio("abandoned_pairs", "cart_pairs").alias("abandonment_rate"))
 
 
-def stage_ana07_08(spark, batch):
-    guard(spark, batch)
+def stage_ana07_08(spark, batch, *, config=None):
+    guard(spark, batch, config, (SESSIONS, PRODUCTS, PAIRS, "gold.publish_state",
+                                 DAILY, CATEGORY, CART))
     require_empty(spark.table("gold.publish_state").where(
         (C("stream_name") == "business") & (C("run_id") == batch)), "Published run is immutable")
     for name in (SESSIONS, PRODUCTS, PAIRS):
@@ -76,4 +78,4 @@ def stage_ana07_08(spark, batch):
 
 
 if __name__ == "__main__":
-    raise NotImplementedError("Full business snapshot needs ANA09–12. Use stage_ana07_08.py for local checks.")
+    raise NotImplementedError("Full business snapshot needs ANA09–12. Use stage_ana07_08.py for staging only.")

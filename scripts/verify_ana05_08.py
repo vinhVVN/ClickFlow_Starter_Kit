@@ -6,9 +6,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from pipelines.sessions.build_sessions import build_sessions, SESSIONS, PAIRS, PRODUCTS
+from pipelines.sessions.build_sessions import build_sessions, check_ready_batches, SESSIONS, PAIRS, PRODUCTS
 from pipelines.gold.build_gold_analytics import stage_ana07_08, DAILY, CATEGORY, CART
 from common.identity import session_key
+from common.config_loader import load_config
 from pipelines.sessions.reconstruct_sessions import prepare, ordered_events, session_frame, inspect_batch, validate
 from pyspark.sql import SparkSession, functions as F
 from reference_logic import events
@@ -21,6 +22,8 @@ def check(ok, message):
 
 
 def verify(s, tmp):
+    config = load_config(ROOT/"configs/local.yaml")
+    config["storage"]["root"] = tmp.as_uri()
     spec = json.loads((ROOT/"contracts/tables.json").read_text())["tables"]
     ddl = (ROOT/"contracts/create_tables.sql").read_text()
     for stmt in ddl.replace("${ROOT}", tmp.as_uri()).split(";"):
@@ -52,6 +55,16 @@ def verify(s, tmp):
         FROM silver.fact_events GROUP BY source_id""")
     progress = s.table("silver.source_progress")
     raw = s.table("silver.fact_events")
+    manifest = raw.select("source_id", "batch_id").distinct()
+    check_ready_batches(raw, progress, manifest.withColumn("status", F.lit("SILVER_READY")))
+    for label, sources, status in (("Unready Silver batch", progress, "BRONZE_READY"),
+                                   ("Missing source progress", progress.limit(0), "PUBLISHED")):
+        try:
+            check_ready_batches(raw, sources, manifest.withColumn("status", F.lit(status)))
+        except ValueError as exc:
+            check(label in str(exc), label)
+        else:
+            raise AssertionError(label)
     out = ROOT / "results/ana05_08"
     out.mkdir(parents=True, exist_ok=True)
     original = rows[0]["batch_id"]
@@ -69,11 +82,11 @@ def verify(s, tmp):
         return data
 
     def run(batch, label, late=False):
-        report = build_sessions(s, batch)
+        report = build_sessions(s, batch, config=config)
         print(label, report, flush=True)
         check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
               == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
-        print(stage_ana07_08(s, batch), flush=True)
+        print(stage_ana07_08(s, batch, config=config), flush=True)
         data = snapshot(batch)
         (out/(label+".json")).write_text(json.dumps(data, default=str, indent=2)+"\n")
         sessions = {x["user_key"]: x for x in data[SESSIONS]}

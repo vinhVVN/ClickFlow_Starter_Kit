@@ -1,5 +1,4 @@
-"""ANA05–06. Local full-history refresh from append-only Silver, one writer."""
-import re
+"""ANA05–06. Local or YARN full-history refresh from append-only Silver, one writer."""
 import sys
 from pathlib import Path
 
@@ -8,7 +7,7 @@ from common.config_loader import cli_args, load_config
 from common.spark_session import get_spark
 from pipelines.sessions.reconstruct_sessions import prepare, validate, session_frame, require_empty
 from pyspark.sql import functions as F, Window
-from delta.tables import DeltaTable
+from pipelines.sessions.analytics_runtime import guard, validate_config
 
 C = F.col
 SESSIONS = "silver.fact_sessions"
@@ -62,13 +61,6 @@ def session_products(events, sessions, batch):
         "is_finalized", F.lit(batch).alias("updated_batch_id"))
 
 
-def guard(spark, batch):
-    if not spark.sparkContext.master.startswith("local[") or spark.conf.get("spark.sql.session.timeZone") != "UTC":
-        raise ValueError("ANA05–08 requires local Spark and UTC")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", batch):
-        raise ValueError("Invalid batch ID")
-
-
 def check_frame(spark, name, df, keys):
     if df.dtypes != spark.table(name).dtypes:
         raise ValueError(f"Contract mismatch {name}: {df.dtypes}")
@@ -76,14 +68,30 @@ def check_frame(spark, name, df, keys):
         k + " IS NULL" for k in keys)), "Missing or duplicate key in " + name)
 
 
-def build_sessions(spark, batch):
-    guard(spark, batch)
+def check_ready_batches(events, progress, manifest):
+    # Full refresh consumes all event batches, not just the trigger.
+    ready = manifest.where(
+        C("status").isin("SILVER_READY", "PUBLISHED"))
+    keys = ["source_id", "batch_id"]
+    require_empty(events.select(*keys).distinct().join(ready, keys, "left_anti"),
+                  "Unready Silver batch in full history")
+    require_empty(events.select("source_id").distinct().join(progress, "source_id", "left_anti"),
+                  "Missing source progress")
+
+
+def build_sessions(spark, batch, *, config=None):
+    tables = ("silver.fact_events", "silver.source_progress", SESSIONS, PRODUCTS, PAIRS)
+    if spark.sparkContext.master == "yarn":
+        tables += ("bronze.ingestion_manifest",)
+    guard(spark, batch, config, tables)
     events = prepare(spark.table("silver.fact_events")).persist()
     progress = spark.table("silver.source_progress")
     cached = [events]
     try:
         if events.where(C("batch_id") == batch).select("source_id").distinct().count() != 1:
             raise ValueError("Expected one ready Silver source for batch")
+        if spark.sparkContext.master == "yarn":
+            check_ready_batches(events, progress, spark.table("bronze.ingestion_manifest"))
         validate(events, progress)
         valid = events.where(~C("missing"))
         sessions = session_frame(valid, progress, batch).persist()
@@ -105,8 +113,14 @@ def build_sessions(spark, batch):
             raise ValueError("Event count mismatch")
         for name, df, keys in tables:
             match = " AND ".join(f"t.{k}=s.{k}" for k in keys)
-            (DeltaTable.forName(spark, name).alias("t").merge(df.alias("s"), match)
-             .whenMatchedUpdateAll().whenNotMatchedInsertAll().execute())
+            # Delta SQL works with the cluster JARs alone. Names and keys are constants.
+            df.createOrReplaceTempView("tv3_silver_updates")
+            try:
+                spark.sql(f"""MERGE INTO {name} t USING tv3_silver_updates s ON {match}
+                              WHEN MATCHED THEN UPDATE SET *
+                              WHEN NOT MATCHED THEN INSERT *""").collect()
+            finally:
+                spark.catalog.dropTempView("tv3_silver_updates")
         return dict(events=total, missing_session=total-eligible, sessions=sessions.count(),
                     products=dim.count(), pairs=pairs.count(), batch=batch)
     finally:
@@ -117,11 +131,10 @@ def build_sessions(spark, batch):
 def main():
     args = cli_args(__doc__)
     cfg = load_config(args.config)
-    if cfg["mode"] != "local" or cfg["analytics"]["session_timeout_minutes"] != 30 or cfg["analytics"]["strict_order"] is not True:
-        raise ValueError("Expected local contract v1.0")
+    validate_config(cfg)
     spark = get_spark(cfg, "clickflow-ana05-06")
     try:
-        print(build_sessions(spark, args.batch_id))
+        print(build_sessions(spark, args.batch_id, config=cfg))
     finally:
         spark.stop()
 
