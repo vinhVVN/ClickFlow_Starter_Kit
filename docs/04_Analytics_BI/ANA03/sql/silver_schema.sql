@@ -1,0 +1,58 @@
+-- Read-only review extract. Initialize with scripts/init_tables.py, never execute this file.
+
+-- session_key
+-- CREATE TABLE IF NOT EXISTS silver.fact_sessions (
+--   session_key STRING,
+--   source_id STRING,
+--   user_key STRING,
+--   session_start TIMESTAMP,
+--   session_end TIMESTAMP,
+--   session_date DATE,
+--   duration_seconds BIGINT,
+--   event_count BIGINT,
+--   view_count BIGINT,
+--   cart_count BIGINT,
+--   remove_count BIGINT,
+--   purchase_count BIGINT,
+--   unique_products BIGINT,
+--   has_purchase BOOLEAN,
+--   is_finalized BOOLEAN,
+--   is_censored BOOLEAN,
+--   updated_batch_id STRING
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/silver/fact_sessions';
+
+-- session_key, product_key
+-- CREATE TABLE IF NOT EXISTS silver.fact_session_products (
+--   session_key STRING,
+--   product_key STRING,
+--   source_id STRING,
+--   session_date DATE,
+--   first_view_time TIMESTAMP,
+--   first_cart_time TIMESTAMP,
+--   first_cart_after_view_time TIMESTAMP,
+--   first_purchase_after_cart_time TIMESTAMP,
+--   first_purchase_after_any_cart_time TIMESTAMP,
+--   view_count BIGINT,
+--   cart_count BIGINT,
+--   remove_count BIGINT,
+--   purchase_count BIGINT,
+--   has_ordered_view_cart BOOLEAN,
+--   has_ordered_funnel BOOLEAN,
+--   is_finalized BOOLEAN,
+--   updated_batch_id STRING
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/silver/fact_session_products';
+
+-- product_key
+-- CREATE TABLE IF NOT EXISTS silver.dim_products (
+--   product_key STRING,
+--   source_id STRING,
+--   product_id BIGINT,
+--   category_id BIGINT,
+--   category_code STRING,
+--   brand STRING,
+--   metadata_event_time TIMESTAMP,
+--   updated_batch_id STRING
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/silver/dim_products';
