@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from pyspark.sql import functions as F
+from pyspark.sql import Window, functions as F
 from pipelines.sessions.build_sessions import PAIRS, PRODUCTS, SESSIONS, check_frame, require_empty
 from pipelines.sessions.analytics_runtime import guard
 
@@ -11,6 +11,7 @@ C = F.col
 DAILY = "gold.funnel_daily"
 CATEGORY = "gold.funnel_by_category"
 CART = "gold.cart_abandonment"
+PERFORMANCE = "gold.product_performance"
 DAY = ["source_id", "session_date"]
 
 
@@ -19,13 +20,14 @@ def ratio(n, d):
 
 
 def finalized_pairs(pairs, products):
-    dim = products.select("source_id", "product_key", "category_code")
+    dim = products.select("source_id", "product_key", "category_code", "brand")
     return (pairs.where("is_finalized").join(dim, ["source_id", "product_key"], "left")
-            .withColumn("category_code", F.coalesce("category_code", F.lit("unknown"))))
+            .withColumn("category_code", F.coalesce("category_code", F.lit("unknown")))
+            .withColumn("brand", F.coalesce("brand", F.lit("unknown"))))
 
 
-def funnel(frame, batch, category=False):
-    group = DAY + (["category_code"] if category else [])
+def _funnel_counts(frame, batch, dimensions):
+    group = DAY + dimensions
     n1, n2, n3 = "viewed_pairs", "cart_after_view_pairs", "purchased_after_cart_pairs"
     return frame.groupBy(*group).agg(
         F.count_if(C("first_view_time").isNotNull()).alias(n1),
@@ -35,6 +37,33 @@ def funnel(frame, batch, category=False):
     ).select(F.lit(batch).alias("run_id"), *DAY, n1, n2, n3, "direct_purchase_pairs",
              ratio(n2, n1).alias("view_to_cart_rate"), ratio(n3, n2).alias("cart_to_purchase_rate"),
              ratio(n3, n1).alias("conversion_rate"), *group[2:])
+
+
+def funnel(frame, batch, category=False):
+    return _funnel_counts(frame, batch, ["category_code"] if category else [])
+
+
+def product_performance(frame, batch, minimum_viewed_pairs):
+    """ANA09. Use the same finalized pair snapshot as ANA07, including direct purchases."""
+    if type(minimum_viewed_pairs) is not int or minimum_viewed_pairs < 1:
+        raise ValueError("minimum_viewed_pairs must be a positive integer")
+    products = _funnel_counts(frame, batch, ["product_key", "category_code", "brand"])
+    cohort = Window.partitionBy("run_id", *DAY, "category_code")
+    views = F.sum("viewed_pairs").over(cohort)
+    purchases = F.sum("purchased_after_cart_pairs").over(cohort)
+    return (products.withColumn("category_conversion_rate", F.when(views > 0, purchases / views))
+            .withColumn("conversion_gap", C("conversion_rate") - C("category_conversion_rate"))
+            .withColumn("is_low_conversion", (C("viewed_pairs") >= minimum_viewed_pairs)
+                        & (C("conversion_gap") < 0)))
+
+
+def product_dropoffs(products):
+    """Counts and conditional loss rates for reporting, outside the fixed 16-column table."""
+    return products.select(
+        "*", (C("viewed_pairs") - C("cart_after_view_pairs")).alias("lost_before_cart"),
+        (C("cart_after_view_pairs") - C("purchased_after_cart_pairs")).alias("lost_after_cart"),
+        (1 - C("view_to_cart_rate")).alias("view_to_cart_dropoff"),
+        (1 - C("cart_to_purchase_rate")).alias("cart_to_purchase_dropoff"))
 
 
 def abandonment(frame, batch):
