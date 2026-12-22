@@ -9,5 +9,6 @@
 | 14/12/2026 | v1.0 candidate | Initial design | Kickoff | all | Leader pending | — |
 | 18/12/2026 | TV3 ANA03–04 | Tài liệu 9 bảng và reconstruct_sessions.py | Khóa phiên ETL04 | Giữ nguyên schema | Chờ review | — |
 | 20/12/2026 | TV3 ANA05–08 | Ba bảng Silver và ba bảng Gold local | Đối soát fixture, E11, retry và dữ liệu tổng hợp | Chưa publish | Chờ review | — |
+| 22/12/2026 | TV3 ANA09–11 | Product, journey, hourly và staging sáu bảng Gold | Kiểm tra fixture, E11, retry và dữ liệu tổng hợp | Giữ nguyên schema và con trỏ BI | Chờ review | — |
 
 Mọi thay đổi contract/config phải đi cùng test và doc. Không cập nhật AI bằng thông tin cũ sau khi merge.

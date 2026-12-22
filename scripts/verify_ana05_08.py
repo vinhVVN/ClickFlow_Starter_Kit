@@ -21,7 +21,16 @@ def check(ok, message):
     print("PASS", message, flush=True)
 
 
-def verify(s, tmp):
+def verify(s, tmp, *, full=False):
+    gold = [DAILY, CATEGORY, CART]
+    stage = stage_ana07_08
+    if full:
+        import verify_ana09, verify_ana10, verify_ana11
+        from pipelines.gold.build_gold_analytics import PERFORMANCE, JOURNEY, HOURLY, stage_business
+        gold.extend([PERFORMANCE, JOURNEY, HOURLY])
+        stage = stage_business
+        for module in (verify_ana09, verify_ana10, verify_ana11):
+            module.verify(s)
     config = load_config(ROOT/"configs/local.yaml")
     config["storage"]["root"] = tmp.as_uri()
     spec = json.loads((ROOT/"contracts/tables.json").read_text())["tables"]
@@ -65,13 +74,13 @@ def verify(s, tmp):
             check(label in str(exc), label)
         else:
             raise AssertionError(label)
-    out = ROOT / "results/ana05_08"
+    out = ROOT / "results" / ("ana09_11" if full else "ana05_08")
     out.mkdir(parents=True, exist_ok=True)
     original = rows[0]["batch_id"]
 
     def snapshot(batch):
         data = {}
-        for name in [SESSIONS, PRODUCTS, PAIRS, DAILY, CATEGORY, CART]:
+        for name in [SESSIONS, PRODUCTS, PAIRS, *gold]:
             df = s.table(name)
             if name.startswith("gold."):
                 df = df.where(F.col("run_id") == batch)
@@ -86,7 +95,9 @@ def verify(s, tmp):
         print(label, report, flush=True)
         check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
               == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
-        print(stage_ana07_08(s, batch, config=config), flush=True)
+        report = stage(s, batch, config=config)
+        check(report["staged"] == gold and report["published"] is False, "Expected staging scope")
+        print(report, flush=True)
         data = snapshot(batch)
         (out/(label+".json")).write_text(json.dumps(data, default=str, indent=2)+"\n")
         sessions = {x["user_key"]: x for x in data[SESSIONS]}
@@ -115,12 +126,15 @@ def verify(s, tmp):
               m["abandoned_pairs"]==1-late and m["abandonment_rate"]==(1-late)/2 and
               c["cart_pairs"]==c["abandoned_pairs"]==c["remove_pairs"]==c["abandonment_rate"]==1,
               f"ANA08 abandoned={2-late}/3 remove=1")
+        if full:
+            for module in (verify_ana09, verify_ana10, verify_ana11):
+                module.verify_snapshot(data, late)
         return data
 
     initial = run(original, "initial")
     s.sql(f"INSERT INTO gold.publish_state SELECT 'business','{original}',current_timestamp()")
     try:
-        stage_ana07_08(s, original)
+        stage(s, original, config=config)
     except ValueError as exc:
         check("immutable" in str(exc), "Reject writes to active run")
     else:
@@ -129,8 +143,8 @@ def verify(s, tmp):
     insert(frame([dict(rows[4],event_id=late["event_id"],event_type="purchase",
                        event_time=late["ts"].isoformat(),batch_id="late_test")]),"fact_events")
     changed = run("late_test","late",True)
-    check(run("late_test","retry",True)==changed,"Retry identical across all six tables, all columns")
-    for name in (DAILY,CATEGORY,CART):
+    check(run("late_test","retry",True)==changed,f"Retry identical across all {len(gold)+3} tables, all columns")
+    for name in gold:
         visible = s.table(name.replace("gold.","gold.v_")).orderBy(*spec[name]["key"]).collect()
         check([x.asDict() for x in visible]==initial[name], name+" previous snapshot preserved in view")
     check(s.table("gold.publish_state").select("run_id").collect()==[(original,)],"No TV3 publication")
@@ -145,6 +159,10 @@ def verify(s, tmp):
         check([x.asDict() for x in df.collect()]==expected, name+" S2 affected history equals full rebuild")
     print("PASS Delta integration complete")
 if __name__=="__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full", action="store_true", help="Include ANA09–11 and test all six Gold tables")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="clickflow_tv3_") as folder:
         path = Path(folder)
         spark = (SparkSession.builder.master("local[2]").appName("ana05-08-fixture")
@@ -158,6 +176,6 @@ if __name__=="__main__":
             spark.sparkContext.setLogLevel("ERROR")
             if not spark.sparkContext.master.startswith("local[") or spark.catalog.listTables("default"):
                 raise RuntimeError("Requires an isolated local process")
-            verify(spark,path)
+            verify(spark, path, full=args.full)
         finally:
             spark.stop()

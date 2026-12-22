@@ -1,11 +1,16 @@
-"""ANA07–08. Stage three snapshots only. Publication belongs to TV2."""
+"""ANA07–11. Stage six business snapshots under a shared run_id. Publication belongs to TV2."""
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from pyspark.sql import Window, functions as F
 from pipelines.sessions.build_sessions import PAIRS, PRODUCTS, SESSIONS, check_frame, require_empty
-from pipelines.sessions.analytics_runtime import guard
+from common.config_loader import cli_args, load_config
+from common.spark_session import get_spark
+from pipelines.sessions.analytics_runtime import guard, validate_config
+from pipelines.sessions.reconstruct_sessions import prepare, ordered_events
+from pipelines.gold.customer_journey import JOURNEY, customer_journey, reconcile_journey
+from pipelines.gold.hourly_behavior import HOURLY, hourly_behavior
 
 C = F.col
 DAILY = "gold.funnel_daily"
@@ -78,8 +83,20 @@ def abandonment(frame, batch):
 
 
 def stage_ana07_08(spark, batch, *, config=None):
-    guard(spark, batch, config, (SESSIONS, PRODUCTS, PAIRS, "gold.publish_state",
-                                 DAILY, CATEGORY, CART))
+    """Preserve the original three-table entry point for existing callers."""
+    return _stage(spark, batch, config, full=False)
+
+
+def stage_business(spark, batch, *, config):
+    validate_config(config)
+    return _stage(spark, batch, config, full=True)
+
+
+def _stage(spark, batch, config, *, full):
+    tables = (SESSIONS, PRODUCTS, PAIRS, "gold.publish_state", DAILY, CATEGORY, CART)
+    if full:
+        tables += ("silver.fact_events", PERFORMANCE, JOURNEY, HOURLY)
+    guard(spark, batch, config, tables)
     require_empty(spark.table("gold.publish_state").where(
         (C("stream_name") == "business") & (C("run_id") == batch)), "Published run is immutable")
     for name in (SESSIONS, PRODUCTS, PAIRS):
@@ -88,13 +105,33 @@ def stage_ana07_08(spark, batch, *, config=None):
     if not spark.table(PRODUCTS).limit(1).count():
         raise ValueError("Run ANA05–06 first")
     base = finalized_pairs(spark.table(PAIRS), spark.table(PRODUCTS)).persist()
+    cached = [base]
     try:
         outputs = {DAILY: funnel(base, batch), CATEGORY: funnel(base, batch, True),
                    CART: abandonment(base, batch)}
+        keys = {DAILY: DAY, CATEGORY: [*DAY, "category_code"], CART: [*DAY, "category_code"]}
+        if full:
+            events = (prepare(spark.table("silver.fact_events"))
+                      .select("source_id", "session_key", "missing", "event_time", "event_type",
+                              "event_id", "batch_id").persist())
+            cached.append(events)
+            if not events.where(C("batch_id") == batch).limit(1).count():
+                raise ValueError("Missing trigger batch in silver.fact_events")
+            ordered = (ordered_events(events)
+                       .select("source_id", "session_key", "event_time", "event_type",
+                               "previous_type", "gap_seconds", "transition_valid").persist())
+            cached.append(ordered)
+            reconcile_journey(ordered, spark.table(SESSIONS))
+            outputs[PERFORMANCE] = product_performance(
+                base, batch, config["analytics"]["minimum_viewed_pairs"])
+            outputs[JOURNEY] = customer_journey(ordered, batch)
+            outputs[HOURLY] = hourly_behavior(events, batch)
+            keys[PERFORMANCE] = [*DAY, "product_key"]
+            keys[JOURNEY] = ["source_id", "from_event", "to_event"]
+            keys[HOURLY] = ["source_id", "event_date", "hour_of_day", "event_type"]
         for name, frame in outputs.items():
-            keys = ["run_id", *DAY] + ([] if name == DAILY else ["category_code"])
-            check_frame(spark, name, frame, keys)
-            if name != CART:
+            check_frame(spark, name, frame, ["run_id", *keys[name]])
+            if name in (DAILY, CATEGORY, PERFORMANCE):
                 require_empty(frame.where("viewed_pairs < cart_after_view_pairs OR "
                                           "cart_after_view_pairs < purchased_after_cart_pairs"), "Funnel inversion")
         for name, frame in outputs.items():
@@ -103,8 +140,20 @@ def stage_ana07_08(spark, batch, *, config=None):
              .option("replaceWhere", f"run_id = '{batch}'").save(location))
         return dict(run_id=batch, finalized_pairs=base.count(), staged=list(outputs), published=False)
     finally:
-        base.unpersist()
+        for frame in reversed(cached):
+            frame.unpersist()
+
+
+def main():
+    args = cli_args(__doc__)
+    config = load_config(args.config)
+    validate_config(config)
+    spark = get_spark(config, "clickflow-ana07-11")
+    try:
+        print(stage_business(spark, args.batch_id, config=config), flush=True)
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":
-    raise NotImplementedError("Full business snapshot needs ANA09–12. Use stage_ana07_08.py for staging only.")
+    main()
