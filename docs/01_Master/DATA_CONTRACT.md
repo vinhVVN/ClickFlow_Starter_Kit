@@ -4,11 +4,11 @@ Chuẩn máy đọc: `contracts/tables.json`, `contracts/create_tables.sql`. Tê
 
 ## Quy tắc thống nhất
 
-- Raw 9 trường string; source_id whitelist `multi_category`, `cosmetics`. event_id = SHA256 JSON array UTF-8 compact [source_id, source_file_id, logical row number]; source_file_id SHA256 CSV bytes sau giải nén. Key user/product source_id + ":" + ID; session_key = SHA256 compact JSON [source_id, user_id dạng string thập phân chuẩn hóa từ BIGINT, user_session string gốc trim]. Spark dùng `sha2(to_json(array(source_id,cast(user_id as string),user_session)),256)` với user_id chuyển string; Python helper tương tự. Feature ID hash [session_key, observation_time UTC ISO-8601 với 6 chữ số microsecond và Z (ví dụ 2019-10-03T08:00:00.000000Z), policy_version]. Stable IDs không dựa random/monotonic. Dùng đúng canonical JSON (UTF-8, ensure_ascii=False, no spaces); test Unicode/collision nếu nguồn thay đổi.
+- Raw 9 trường string; source_id whitelist `multi_category`, `cosmetics`. event_id = SHA256 JSON array UTF-8 compact [source_id, source_file_id, logical row number]; source_file_id SHA256 CSV bytes sau giải nén. Key user/product source_id + ":" + ID; session_key = SHA256 compact JSON [source_id, user_id dạng string thập phân chuẩn hóa từ BIGINT, user_session string gốc trim]. Spark dùng `sha2(to_json(array(source_id,cast(user_id as string),user_session)),256)` với user_id chuyển string; Python helper tương tự. EPP feature_id dùng SHA256 của Spark to_json(array(session_key, observation_time UTC ISO-8601 với 6 chữ số microsecond và Z, policy_version)); policy mã hóa T. Khi cutoff/vector thay đổi, feature_updated_at buộc prediction cũ ẩn đến khi chấm điểm lại. Stable IDs không dựa random/monotonic. Dùng đúng canonical JSON (UTF-8, ensure_ascii=False, no spaces); test Unicode/collision nếu nguồn thay đổi.
 - Timestamp UTC; strict ordering >; duplicate event_id chỉ nếu cùng identity; content giống nhưng ID khác giữ. Keys event/source/batch bắt buộc. `source_error` / `raw_payload` chỉ lưu lỗi cấu trúc. Brand/category trim/lower, null→unknown; price invalid/âm NULL + price_valid=false, giữ event; required timestamp/user/product/type lỗi quarantine. user_session trim, null/empty -> session_missing=true; không đưa vào KPI phiên.
 - `source_progress`: inclusive coverage_start/exclusive complete_through, mọi chunk đã Silver-ready. Session finalized nếu start>=coverage_start+30m, end+30m<=complete_through. Censored nếu thiếu biên/coverage; late event sửa session cũ. Session key gốc; fallback timeout sessionization là P2, không trộn KPI. `is_censored` true khi thiếu biên trái hoặc phiên chưa đủ coverage phải gắn flag/không dùng label. TV3 cập nhật finalized khi coverage tiến.
 - Business funnel grain cặp session/product, cohort ngày session_start, finalized only. N1 view, N2 cart after view, N3 purchase after valid cart (strict >). Rate fractional 0..1, denominator 0 => NULL. Direct purchase pairs là cặp purchase nhưng không đủ funnel. Abandonment denominator mọi cart pair; purchase strictly after any cart; remove riêng. Category theo dim tại snapshot; no causal claim. Hourly UTC event counts, distinct sessions có thể null, không cộng distinct across hours. Product gap = conversion_rate - category_conversion_rate, low conversion nếu min viewed_pairs đạt và gap<0; category benchmark cùng nguồn/ngày. Customer journey chuyển tiếp liền kề, timestamp tie ambiguous excluded.
-- Gold snapshots nghiệp vụ run_id=batch_id, full aggregate từ Silver entities, key gồm run_id; TV2 publish pointer only after all commits. Views v_* join published run. No manual CSV. Feature/predictions merge current keys, one active model/source/policy. ML prefix 3, exclude prior purchase/tie cutoff; label NULL chưa finalized; label not feature. Model fit train-only, time split full session. Schema changes approved with PR.
+- Gold snapshots nghiệp vụ run_id=batch_id, full aggregate từ Silver entities, key gồm run_id; TV2 publish pointer only after all commits. Views v_* join published run. No manual CSV. Feature/predictions merge current keys, one active model/source/policy. ML EPP Cosmetics theo policy T được chọn (job mặc định T=5), exclude prior purchase/tie cutoff; label NULL nếu không đủ điều kiện; label không thuộc vector feature. Model fit train-only, time split full session. Schema changes approved with PR.
 
 ## Bảng và schema
 
@@ -271,33 +271,38 @@ Owner TV3 | Grain: Snapshot × nguồn × ngày event × giờ UTC × type | Key
 | `missing_session_events` | BIGINT |
 
 ### `gold.purchase_features`
-Owner TV4 | Grain: Một feature theo phiên, cutoff, policy | Key: feature_id | Location: `${ROOT}/tables/gold/purchase_features`
+Owner TV4 | Grain: phiên × cutoff × policy (policy mã hóa T) | Key: feature_id | Location: `${ROOT}/tables/gold/purchase_features`
 
 | Field | SQL type |
 |---|---|
 | `feature_id` | STRING |
 | `session_key` | STRING |
 | `source_id` | STRING |
-| `observation_time` | TIMESTAMP |
-| `policy_version` | STRING |
-| `is_current` | BOOLEAN |
-| `label` | INT |
-| `view_count` | BIGINT |
-| `cart_count` | BIGINT |
-| `remove_count` | BIGINT |
-| `unique_products` | BIGINT |
-| `unique_categories` | BIGINT |
-| `elapsed_seconds` | BIGINT |
-| `avg_viewed_price` | DOUBLE |
-| `max_viewed_price` | DOUBLE |
-| `repeat_view_count` | BIGINT |
-| `hour_of_day` | INT |
 | `session_start` | TIMESTAMP |
 | `session_end` | TIMESTAMP |
-| `is_finalized` | BOOLEAN |
-| `is_censored` | BOOLEAN |
+| `observation_time` | TIMESTAMP |
+| `observation_interaction_count` | INT |
 | `split` | STRING |
+| `view_count` | DOUBLE |
+| `unique_viewed_product_count` | DOUBLE |
+| `observed_duration_minutes` | DOUBLE |
+| `view_rate_per_minute` | DOUBLE |
+| `max_product_popularity` | DOUBLE |
+| `min_product_popularity` | DOUBLE |
+| `mean_observed_view_dwell_minutes` | DOUBLE |
+| `unique_viewed_category_count` | DOUBLE |
+| `session_start_hour_utc` | DOUBLE |
+| `session_start_day_of_week` | DOUBLE |
+| `is_weekend` | DOUBLE |
+| `session_start_day_of_year` | DOUBLE |
+| `cart_event_count` | DOUBLE |
+| `remove_from_cart_event_count` | DOUBLE |
+| `label` | INT |
+| `label_exclusion_reason` | STRING |
+| `policy_version` | STRING |
+| `is_current` | BOOLEAN |
 | `updated_batch_id` | STRING |
+| `feature_updated_at` | TIMESTAMP |
 
 ### `gold.purchase_predictions`
 Owner TV4 | Grain: Một feature × model | Key: feature_id, model_version | Location: `${ROOT}/tables/gold/purchase_predictions`

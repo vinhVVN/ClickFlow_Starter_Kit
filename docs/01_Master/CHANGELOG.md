@@ -1,4 +1,9 @@
 # CHANGELOG
+## 22/12/2026 — TV4 đề xuất EPP cho bảng feature dùng chung
+- Leader duyệt hướng schema EPP 14 feature theo xác nhận người dùng; đồng bộ JSON/DDL/config, feature writer, train filter, prediction view và tài liệu. Chỉ là thay đổi trong workspace, chưa triển khai bảng/view cluster.
+- Feature ID theo session/cutoff/policy; full snapshot ghi `feature_updated_at`, vô hiệu hóa feature không còn trong snapshot; view dự kiến ẩn prediction cũ. Job yêu cầu operator xác nhận Silver ổn định và đầy đủ, một writer. `CREATE IF NOT EXISTS` không migrate bảng/view hiện có.
+- Backup, diễn tập Delta MERGE/view và rollback còn bắt buộc; xem `machine_learning/docs/EPP_FEATURE_MIGRATION.md`. `scripts/submit.py` chưa truyền flag job. Test ML v1 cũ `test_ml_local.py` import API không còn trong module EPP; không coi test đó đã đạt.
+
 ## 21/12/2026 — TV4 EPP session adapter local
 - Thêm `machine_learning/epp_session_adapter.py`: tái tạo session_key theo công thức TV3 từ fact_events để nối event với fact_sessions; không chia lại session, giữ source namespace và loại event thiếu session khỏi mapping.
 - `tests/integration/test_epp_session_adapter.py`: 2 test methods PASS (10.132s), kiểm tra hash chính xác, cách ly nguồn, cờ session_missing và khóa session không tồn tại. Chưa chạy dữ liệu thật/cluster.

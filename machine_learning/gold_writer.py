@@ -10,7 +10,7 @@ GOLD_COLUMNS = (
     "feature_id", "session_key", "source_id", "session_start", "session_end",
     "observation_time", "observation_interaction_count", "split",
     *FEATURE_COLUMNS, "label", "label_exclusion_reason", "policy_version",
-    "is_current", "updated_batch_id",
+    "is_current", "updated_batch_id", "feature_updated_at",
 )
 
 
@@ -42,13 +42,14 @@ def prepare_purchase_features(features: DataFrame, policy_version: str,
                   "feature_id",
                   F.sha2(F.to_json(F.array(
                       F.col("session_key"),
-                      F.col("observation_interaction_count").cast("string"),
+                      F.date_format(F.col("observation_time"), "yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'"),
                       F.lit(policy_version),
                   )), 256),
               )
               .withColumn("policy_version", F.lit(policy_version).cast(StringType()))
               .withColumn("is_current", F.lit(True))
               .withColumn("updated_batch_id", F.lit(batch_id).cast(StringType()))
+              .withColumn("feature_updated_at", F.current_timestamp())
               .select(*GOLD_COLUMNS))
     duplicates = result.groupBy("feature_id").count().filter(F.col("count") > 1).limit(1)
     if duplicates.count():
@@ -56,26 +57,31 @@ def prepare_purchase_features(features: DataFrame, policy_version: str,
     return result
 
 
-def merge_purchase_features(features: DataFrame, target_table: str = "gold.purchase_features") -> None:
-    """MERGE theo feature_id; tự tạo bảng mới nếu target chưa tồn tại.
+def merge_purchase_features(features: DataFrame, policy_version: str,
+                            target_table: str = "gold.purchase_features") -> None:
+    """Ghi snapshot đầy đủ Cosmetics/policy trong một Delta MERGE.
 
-    Không drop hoặc overwrite bảng đang có. Nếu bảng cũ khác grain EPP v4,
-    job dừng để người vận hành quyết định migration an toàn.
+    Caller phải chứng minh input là snapshot đầy đủ và các bảng Silver ổn định.
+    Các feature cũ không còn eligible được chuyển is_current=false cùng commit.
     """
+    if not policy_version:
+        raise ValueError("policy_version không được rỗng")
     if not target_table or any(ch in target_table for ch in " ;'\""):
         raise ValueError("target_table không hợp lệ")
     spark = features.sparkSession
     if not spark.catalog.tableExists(target_table):
-        database = target_table.split(".", 1)[0] if "." in target_table else None
-        if database:
-            spark.sql(f"CREATE DATABASE IF NOT EXISTS `{database}`")
-        (features.limit(0).write.format("delta").mode("error").saveAsTable(target_table))
+        raise RuntimeError("Bảng đích chưa tồn tại; khởi tạo theo DDL/location đã duyệt: " + target_table)
     target = spark.table(target_table)
-    missing = sorted(set(GOLD_COLUMNS).difference(target.columns))
-    if missing:
-        raise RuntimeError("Bảng đích không đúng grain EPP v4; thiếu cột: " + ", ".join(missing))
+    if target.dtypes != features.dtypes:
+        raise RuntimeError(f"Bảng đích không đúng schema EPP v4: target={target.dtypes}; input={features.dtypes}")
+    if not features.limit(1).count():
+        raise ValueError("Snapshot EPP rỗng; không thể vô hiệu hóa feature hiện hành")
     if features.filter(F.col("feature_id").isNull()).limit(1).count():
         raise ValueError("feature_id không được NULL")
+    if features.groupBy("feature_id").count().filter(F.col("count") > 1).limit(1).count():
+        raise ValueError("Snapshot chứa feature_id trùng")
+    if features.filter(~F.col("source_id").eqNullSafe(F.lit(SOURCE_ID)) | ~F.col("policy_version").eqNullSafe(F.lit(policy_version))).limit(1).count():
+        raise ValueError("Snapshot chứa nguồn hoặc policy không hợp lệ")
 
     from delta.tables import DeltaTable
     delta = DeltaTable.forName(spark, target_table)
@@ -83,4 +89,9 @@ def merge_purchase_features(features: DataFrame, target_table: str = "gold.purch
           .merge(features.alias("source"), "target.feature_id = source.feature_id")
           .whenMatchedUpdateAll()
           .whenNotMatchedInsertAll()
+          .whenNotMatchedBySourceUpdate(
+              condition=(F.col("target.source_id") == F.lit(SOURCE_ID))
+                        & (F.col("target.policy_version") == F.lit(policy_version))
+                        & (F.col("target.is_current") == F.lit(True)),
+              set={"is_current": "false"})
           .execute())

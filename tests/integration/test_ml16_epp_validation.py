@@ -1,12 +1,15 @@
 """ML16: kiểm thử integrity/leakage cho EPP production T=5."""
 
 from datetime import datetime, timezone
+import json
+from pathlib import Path
 import unittest
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from machine_learning.config import FEATURE_COLUMNS
+from common.identity import feature_id
 from machine_learning.gold_writer import prepare_purchase_features
 from machine_learning.validation import (
     validate_features, validate_no_purchase_leakage, validate_predictions,
@@ -61,6 +64,21 @@ class ML16EPPValidationTests(unittest.TestCase):
         links = self.spark.createDataFrame([("p1", "s1")], "event_id string, session_key string")
         with self.assertRaisesRegex(ValueError, "leakage"):
             validate_no_purchase_leakage(gold, events, links)
+
+    def test_gold_schema_and_cutoff_identity(self):
+        features = self._features()
+        original = prepare_purchase_features(features, "epp_v4_cosmetics_t05", "b1", 5)
+        changed = prepare_purchase_features(
+            features.withColumn("observation_time", F.expr("observation_time + INTERVAL 1 SECOND")),
+            "epp_v4_cosmetics_t05", "b1", 5)
+        contract = json.loads((Path(__file__).resolve().parents[2] / "contracts/tables.json").read_text())
+        expected = [(c["name"], c["type"].lower())
+                    for c in contract["tables"]["gold.purchase_features"]["columns"]]
+        self.assertEqual(original.dtypes, expected)
+        self.assertEqual(original.first().feature_id,
+                         feature_id("s1", "2019-10-10T10:00:00Z", "epp_v4_cosmetics_t05"))
+        self.assertNotEqual(original.first().feature_id, changed.first().feature_id)
+        self.assertIsNotNone(original.first().feature_updated_at)
 
 
 if __name__ == "__main__":

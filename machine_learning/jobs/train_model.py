@@ -11,9 +11,11 @@ from machine_learning.registry import (
 
 def run_ml13(spark, batch_id: str, policy_version: str = "epp_v4_cosmetics_t05",
              observation_t: int = 5, activate: bool = True):
+    from pyspark.sql import functions as F
     features = spark.table("gold.purchase_features").filter(
-        (spark.table("gold.purchase_features").policy_version == policy_version)
-        & (spark.table("gold.purchase_features").observation_interaction_count == observation_t)
+        (F.col("policy_version") == policy_version)
+        & (F.col("observation_interaction_count") == observation_t)
+        & F.coalesce(F.col("is_current"), F.lit(False))
     )
     model, training_seconds = train_epp_model(features, observation_t)
     validation_scored = score_epp_model(model, features.filter("split = 'validation' AND label IS NOT NULL"))
