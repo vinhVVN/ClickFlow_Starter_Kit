@@ -1,7 +1,5 @@
-"""ETL10 Fast Resume (phase3 v2): bounded batches in one YARN application.
-Skip SILVER_READY/PUBLISHED; strict recovery for incomplete batches;
-new batches retain identity/DQ/count checks, with global exact-ID audit at handoff.
-Single writer only.
+"""ETL10 Fast Resume V3: state-aware, single-writer Delta recovery.
+Existing contracts, IDs, paths, manifests and route/audit semantics unchanged.
 """
 import json
 from datetime import date, timedelta
@@ -17,7 +15,7 @@ from common.bronze import (
     require, ddl, assert_contract, validate_descriptor, read_descriptor,
     check_chunk, file_info,
 )
-from run_day import run_silver
+from resume_v3_state import make_schedule, exact_stats_ok, matched_counts
 from common.silver_clean import classify, split
 from data_quality import (QUARANTINE, METRICS, assert_target, build_metrics)
 from clean_events import FACT, PROGRESS, READY, update_progress
@@ -72,186 +70,367 @@ def load_range(spark, cfg, anchor):
     return stage, [lookup[c["batch_id"]] for c in sorted(chunks, key=lambda x:(x["event_date"] or "", x["batch_id"]))]
 
 
-def bulk_bronze(spark, descriptors, logical_records, fresh=False):
+def step_done(layer, step, started):
+    print("FAST_STEP " + json.dumps({"layer": layer, "step": step,
+          "seconds": round(monotonic()-started, 2)}), flush=True)
+
+
+def scope(spark, table, bids):
+    return spark.table(table).where(F.col("batch_id").isin(*bids))
+
+
+def scoped_counts(spark, table, bids):
+    return {r.batch_id: r.n for r in scope(spark, table, bids)
+            .groupBy("batch_id").agg(F.count("*").alias("n")).collect()}
+
+
+def join_condition(keys):
+    return reduce(lambda a,b:a&b,
+                  [F.col("s."+k) == F.col("t."+k) for k in keys])
+
+
+def payload_equal(fields):
+    return reduce(lambda a,b:a&b,
+                  [F.col("s."+k).eqNullSafe(F.col("t."+k)) for k in fields])
+
+
+def match_stats(expected, target, keys, time_col, kind):
+    """Global left join: detect conflicting payload/owner and duplicate targets.
+    Every expected key is proven unique before this helper is called.
+    """
+    fields = expected.columns
+    t = target.select(*dict.fromkeys(fields + [time_col])).alias("t")
+    s = expected.alias("s")
+    present = F.col("t."+keys[0]).isNotNull()
+    equal = payload_equal(fields)
+    return s.join(t, join_condition(keys), "left").groupBy(
+        F.col("s.batch_id").alias("batch_id")).agg(
+        F.count("*").alias("n"),
+        F.sum(F.when(present,1).otherwise(0)).alias("matched"),
+        F.sum(F.when(present & (~equal | F.col("t."+time_col).isNull()),1)
+              .otherwise(0)).alias("bad")).withColumn("kind", F.lit(kind))
+
+
+def exact_stats(expected, persisted, keys, time_col, kind):
+    """One scoped full-outer join proves both directions and multiplicity.
+    Compare all expected values null-safely rather than a lossy row hash.
+    Generated timestamps are required non-null, not equal to a new timestamp.
+    """
+    fields = expected.columns
+    t = persisted.select(*dict.fromkeys(fields + [time_col])).alias("t")
+    s = expected.alias("s")
+    bad = (F.col("s."+keys[0]).isNull() | F.col("t."+keys[0]).isNull() |
+           ~payload_equal(fields) | F.col("t."+time_col).isNull())
+    return s.join(t, join_condition(keys), "full_outer").groupBy(
+        F.coalesce(F.col("s.batch_id"), F.col("t.batch_id")).alias("batch_id")).agg(
+        F.count("*").alias("n"),
+        F.sum(F.when(bad,1).otherwise(0)).alias("bad")).withColumn("kind", F.lit(kind))
+
+
+def union_frames(frames):
+    require(bool(frames), "No reconciliation frames")
+    return reduce(lambda a,b:a.unionByName(b), frames)
+
+
+def validate_raw(raw, descriptors, logical_records, persisted=False):
+    """Original V2 namespace, row identity, exact count and uniqueness checks."""
+    expected = {d["batch_id"]:d["record_count"] for d in descriptors}
+    spark = raw.sparkSession
+    source_meta = spark.createDataFrame(
+        [(d["batch_id"],d["source_id"],d["source_file_id"],d["ingestion_mode"])
+         for d in descriptors],
+        "batch_id string, _source string, _file string, _mode string")
+    joined = raw.join(F.broadcast(source_meta),"batch_id","left")
+    canon = F.concat(F.lit('["'),F.col("source_id"),F.lit('","'),F.col("source_file_id"),
+                     F.lit('",'),F.col("source_row_number").cast("string"),F.lit("]"))
+    ok = F.col("_source").isNotNull() & \
+         F.col("source_id").eqNullSafe(F.col("_source")) & \
+         F.col("source_file_id").eqNullSafe(F.col("_file")) & \
+         F.col("ingestion_mode").eqNullSafe(F.col("_mode")) & \
+         F.col("source_row_number").between(1,logical_records) & \
+         F.col("event_id").isNotNull() & F.col("event_id").eqNullSafe(F.sha2(canon,256)) & \
+         (F.col("source_error").isNull() | ((F.col("source_error")=="FIELD_COUNT") &
+                                              F.col("raw_payload").isNotNull()))
+    if persisted:
+        ok = ok & F.col("ingested_at").isNotNull()
+    else:
+        ok = ok & F.col("batch_id").eqNullSafe(F.col("_physical_batch"))
+    stats = joined.groupBy("batch_id").agg(F.count("*").alias("n"),
+        F.countDistinct("event_id").alias("u"),
+        F.sum(F.when(F.coalesce(ok,F.lit(False)),0).otherwise(1)).alias("bad")).collect()
+    require({r.batch_id:r.n for r in stats}==expected and len(stats)==len(expected)
+            and all(r.n==r.u and r.bad==0 for r in stats), "Bronze count/identity mismatch")
+    if len(descriptors)>1:
+        require(raw.select("event_id").distinct().count()==sum(expected.values()),
+                "Bronze cross-batch duplicate")
+
+
+def require_bronze_ready(spark, ds):
+    bids = [d["batch_id"] for d in ds]
+    expected = {d["batch_id"]:d for d in ds}
+    ms = scope(spark, MANIFEST, bids).collect()
+    require(len(ms)==len(bids) and {r.batch_id for r in ms}==set(bids),
+            "Missing/duplicate manifest")
+    for r in ms:
+        d = expected[r.batch_id]
+        require(r.status=="BRONZE_READY" and all(
+            r[k]==(date.fromisoformat(d[k]) if k=="event_date" and d[k] else d[k])
+            for k in IMMUTABLE), "Expected immutable BRONZE_READY manifest")
+
+
+def bulk_bronze(spark, descriptors, logical_records, route_snapshot, fresh=False):
     bids = [d["batch_id"] for d in descriptors]
     expected = {d["batch_id"]:d["record_count"] for d in descriptors}
     total = sum(expected.values())
     def manifest_tuple(d):
         return tuple(date.fromisoformat(d[k]) if k=="event_date" and d[k] else d[k] for k in IMMUTABLE)
-    # A single metadata MERGE for this group.
+    t = monotonic()
     meta = spark.createDataFrame([manifest_tuple(d) for d in descriptors], ddl(MANIFEST_FIELDS[:11]))
-    existing = spark.table(MANIFEST).where(F.col("batch_id").isin(*bids))
-    old_rows = existing.collect()
-    old = {r.batch_id:r.asDict() for r in old_rows}
-    require(len(old_rows)==len(old), "Duplicate manifest ID")
+    # Main validated the immutable route snapshot once. Groups are disjoint
+    # and only this writer may mutate the route, so no redundant per-group
+    # manifest scan before the later verified transition.
+    old = {b:route_snapshot[b] for b in bids if b in route_snapshot}
     for d in descriptors:
         if d["batch_id"] in old:
             r = old[d["batch_id"]]
-            require(tuple(r[k] for k in IMMUTABLE)==manifest_tuple(d) and r["status"] in STATUSES,
-                    "Immutable manifest conflict")
+            require(tuple(r[k] for k in IMMUTABLE)==manifest_tuple(d)
+                    and r["status"] in STATUSES and r["status"] not in ADVANCED,
+                    "Immutable manifest conflict / batch already advanced")
     require(not fresh or not old, "Fresh batch unexpectedly registered")
-    # Distributed SHA-256 of the compressed chunk bytes; no full dataset on driver.
+    step_done("bronze","manifest_read",t)
+    # Keep all immutable byte checks; HDFS storage may have corrupt replicas.
+    t = monotonic()
     paths = [d["chunk_uri"] for d in descriptors]
     hashes = spark.read.format("binaryFile").load(paths).select(
-        F.regexp_extract("path", r"/([^/]+)\.jsonl\.gz$", 1).alias("batch_id"),
-        "length", F.sha2("content",256).alias("sha")).collect()
+        F.regexp_extract("path",r"/([^/]+)\.jsonl\.gz$",1).alias("batch_id"),
+        "length",F.sha2("content",256).alias("sha")).collect()
     require(len(hashes)==len(bids) and
-            {r.batch_id:(r.length,r.sha) for r in hashes} ==
-            {d["batch_id"]:(d["chunk_bytes"],d["chunk_checksum"]) for d in descriptors},
-            "HDFS chunk byte checksum mismatch")
+        {r.batch_id:(r.length,r.sha) for r in hashes}==
+        {d["batch_id"]:(d["chunk_bytes"],d["chunk_checksum"]) for d in descriptors},
+        "HDFS chunk byte checksum mismatch")
+    step_done("bronze","chunk_sha256",t)
     if len(old)<len(bids):
+        t=monotonic()
         meta.withColumn("status",F.lit("PREPARED")).withColumn("created_at",F.current_timestamp()) \
             .withColumn("completed_at",F.lit(None).cast("timestamp")) \
             .withColumn("error_message",F.lit(None).cast("string")).createOrReplaceTempView("range_manifest")
-        spark.sql(f"MERGE INTO {MANIFEST} t USING range_manifest s ON t.batch_id=s.batch_id WHEN NOT MATCHED THEN INSERT *")
-    raw = spark.read.schema(ddl([(n,t) for n,t in EVENT_FIELDS if n!="ingested_at"])).option("mode","FAILFAST").json(paths)
-    raw = raw.withColumn("_physical_batch", F.regexp_extract(F.input_file_name(), r"/([^/]+)\.jsonl\.gz$", 1))
+        try:
+            spark.sql(f"MERGE INTO {MANIFEST} t USING range_manifest s ON t.batch_id=s.batch_id WHEN NOT MATCHED THEN INSERT *")
+        finally:
+            spark.catalog.dropTempView("range_manifest")
+        step_done("bronze","manifest_prepare",t)
+    raw = spark.read.schema(ddl([(n,t) for n,t in EVENT_FIELDS if n!="ingested_at"])) \
+        .option("mode","FAILFAST").json(paths)
+    raw = raw.withColumn("_physical_batch",F.regexp_extract(F.input_file_name(),r"/([^/]+)\.jsonl\.gz$",1))
     raw = raw.persist(StorageLevel.MEMORY_AND_DISK)
     try:
-        # Bind parsed row to its physical chunk and validate namespace/identity.
-        source_meta = meta.select("batch_id", F.col("source_id").alias("_source"),
-            F.col("source_file_id").alias("_file"), F.col("ingestion_mode").alias("_mode"))
-        joined = raw.join(F.broadcast(source_meta),"batch_id","left")
-        canon = F.concat(F.lit('["'),F.col("source_id"),F.lit('","'),F.col("source_file_id"),
-                         F.lit('",'),F.col("source_row_number").cast("string"),F.lit("]"))
-        ok = F.col("_source").isNotNull() & F.col("batch_id").eqNullSafe(F.col("_physical_batch")) & \
-            F.col("source_id").eqNullSafe(F.col("_source")) & F.col("source_file_id").eqNullSafe(F.col("_file")) & \
-            F.col("ingestion_mode").eqNullSafe(F.col("_mode")) & F.col("source_row_number").between(1,logical_records) & \
-            F.col("event_id").eqNullSafe(F.sha2(canon,256)) & F.col("event_id").isNotNull() & \
-            (F.col("source_error").isNull() | ((F.col("source_error")=="FIELD_COUNT") & F.col("raw_payload").isNotNull()))
-        stats = joined.groupBy("batch_id").agg(F.count("*").alias("n"),F.countDistinct("event_id").alias("u"),
-            F.sum(F.when(F.coalesce(ok,F.lit(False)),0).otherwise(1)).alias("bad")).collect()
-        # Per-batch stats already prove total count; one extra aggregate catches
-        # duplicate IDs across different chunks of this group.
-        require({r.batch_id:r.n for r in stats}==expected and all(r.n==r.u and r.bad==0 for r in stats)
-                and raw.select("event_id").distinct().count()==total, "Raw group count/identity mismatch")
-        target = spark.table(EVENTS)
-        prior = target.where(F.col("batch_id").isin(*bids))
-        old_count = prior.count()
+        t=monotonic()
+        validate_raw(raw,descriptors,logical_records)
+        step_done("bronze","staged_identity",t)
+        t=monotonic()
+        # Keep target key checks global (a wrong batch owner must not be masked).
+        prior = scoped_counts(spark,EVENTS,bids)
+        old_count = sum(prior.values())
         if fresh:
-            # Manifest was absent before this attempt; a previous successful writer
-            # cannot own these batch IDs. Fail closed on unexpected orphan rows.
-            require(old_count == 0, "Fresh group already contains Bronze rows")
-            added = total
+            require(old_count==0,"Unexpected orphan Bronze rows")
+            added=total
         else:
-            matches = target.alias("t").join(raw.alias("s"), "event_id")
-            equal = reduce(lambda a,b:a&b,[F.col("t."+c).eqNullSafe(F.col("s."+c)) for c in RAW if c!="event_id"])
-            require(not matches.where(~equal | F.col("t.ingested_at").isNull()).take(1),
-                    "Immutable event conflict across batches")
-            require(not prior.select("event_id").join(raw.select("event_id"),"event_id","left_anti").take(1),
-                    "Unexpected existing Bronze data")
-            missing = raw.join(target.select("event_id"),"event_id","left_anti")
-            missing_counts = {r.batch_id:r["count"] for r in missing.groupBy("batch_id").count().collect()}
-            added = sum(missing_counts.values())
+            rows=match_stats(raw.select(*RAW),spark.table(EVENTS),
+                             ["event_id"],"ingested_at","bronze").collect()
+            found=matched_counts([(r.batch_id,r.n,r.matched,r.bad) for r in rows],
+                                 expected,prior)
+            added=total-sum(found.values())
             require(old_count+added==total,"Existing duplicates or missing batch ownership")
-            require(not any(old[b]["status"] in ADVANCED and missing_counts.get(b,0) for b in old),
-                    "Committed manifest missing events")
+        step_done("bronze","existing_reconcile",t)
         if added:
+            t=monotonic()
             raw.withColumn("ingested_at",F.current_timestamp()).select(*[n for n,_ in EVENT_FIELDS]) \
                 .createOrReplaceTempView("range_events")
-            spark.sql(f"MERGE INTO {EVENTS} t USING range_events s ON t.event_id=s.event_id WHEN NOT MATCHED THEN INSERT *")
-        after = spark.table(EVENTS).where(F.col("batch_id").isin(*bids))
-        counts = after.groupBy("batch_id").agg(F.count("*").alias("n"),F.countDistinct("event_id").alias("u")).collect()
-        require({r.batch_id:r.n for r in counts}==expected and all(r.n==r.u for r in counts),
-                "Bronze persisted counts differ")
-        if not fresh:
-            require(not after.select(*RAW).exceptAll(raw.select(*RAW)).take(1) and
-                    not raw.select(*RAW).exceptAll(after.select(*RAW)).take(1),
-                    "Bronze payload mismatch")
-        ids = ",".join("'"+b+"'" for b in bids)
+            try:
+                spark.sql(f"MERGE INTO {EVENTS} t USING range_events s ON t.event_id=s.event_id WHEN NOT MATCHED THEN INSERT *")
+            finally:
+                spark.catalog.dropTempView("range_events")
+            step_done("bronze","merge",t)
+            t=monotonic()
+            after=scope(spark,EVENTS,bids)
+            if fresh:
+                counts=after.groupBy("batch_id").agg(F.count("*").alias("n"),
+                    F.countDistinct("event_id").alias("u"),
+                    F.sum(F.when(F.col("ingested_at").isNull(),1).otherwise(0)).alias("bad")).collect()
+                require(len(counts)==len(expected) and {r.batch_id:r.n for r in counts}==expected
+                        and all(r.n==r.u and r.bad==0 for r in counts),"Bronze persisted counts differ")
+            else:
+                counts=exact_stats(raw.select(*RAW),after,["event_id"],"ingested_at","bronze").collect()
+                require(exact_stats_ok([(r.batch_id,r.n,r.bad) for r in counts],expected),
+                        "Bronze persisted exact payload mismatch")
+            step_done("bronze","persisted_reconcile",t)
+        else:
+            # Identical staged rows were proven by global match + scoped counts.
+            # No Bronze mutation occurred. No re-read or second comparison needed.
+            print("FAST_BRONZE_REUSE "+json.dumps({"chunks":len(bids),"records":total}),flush=True)
+        t=monotonic()
+        ids=",".join("'"+b+"'" for b in bids)
         spark.sql(f"""UPDATE {MANIFEST} SET status='BRONZE_READY', completed_at=current_timestamp(),
                        error_message=NULL WHERE batch_id IN ({ids}) AND status IN ('PREPARED','FAILED')""")
-        states = spark.table(MANIFEST).where(F.col("batch_id").isin(*bids)).select("batch_id","status").collect()
-        require(len(states)==len(bids) and {r.batch_id for r in states}==set(bids) and
-                all(r.status in ADVANCED for r in states),"Bronze manifest transition failed")
+        require_bronze_ready(spark,descriptors)
+        step_done("bronze","manifest_commit",t)
         return {"input":total,"before":old_count,"inserted":added,"after":total}
     finally:
         raw.unpersist()
 
 
-def fresh_silver(spark, ds):
-    """Normal path for NEW batches only: one DQ aggregate, insert-only MERGEs,
-    bounded per-batch output reconciliation, no previews or reclassification.
-    Retries with existing incomplete manifests use the original strict runner.
+def reuse_bronze(spark, ds, logical_records):
+    """BRONZE_READY is a prior durable commit, not a PREPARED state.
+    Under the single-writer/immutable Bronze contract, do not reread staging.
+    Fail closed if a persisted count, namespace, ingestion timestamp or ID differs.
     """
-    bids = [d["batch_id"] for d in ds]
-    expected = {d["batch_id"]: d["record_count"] for d in ds}
-    # bulk_bronze has just proven identity/counts and committed BRONZE_READY.
-    raw = spark.table(EVENTS).where(F.col("batch_id").isin(*bids))
-    c = classify(raw).persist(StorageLevel.MEMORY_AND_DISK)
+    t=monotonic()
+    require_bronze_ready(spark,ds)
+    raw=scope(spark,EVENTS,[d["batch_id"] for d in ds]).persist(StorageLevel.MEMORY_AND_DISK)
     try:
-        valid, rejected = split(c)
-        wide, _ = build_metrics(c)
-        rows = wide.collect()
-        require(len(rows) == len(expected) and
-                {r.batch_id: r.input_records for r in rows} == expected and
-                all(r.input_records == r.VALID_EVENTS + r.REJECTED_EVENTS for r in rows),
+        validate_raw(raw,ds,logical_records,persisted=True)
+    finally:
+        raw.unpersist()
+    total=sum(d["record_count"] for d in ds)
+    print("FAST_BRONZE_REUSE "+json.dumps({"chunks":len(ds),"records":total}),flush=True)
+    step_done("bronze","ready_verify",t)
+    return {"input":total,"before":total,"inserted":0,"after":total}
+
+
+def resume_silver(spark, ds, fresh=False):
+    """Unified optimized Silver path; exact retry checks, bounded metadata,
+    immutable insert-only writes. No preview/show and no repeated classify().
+    """
+    bids=[d["batch_id"] for d in ds]
+    expected={d["batch_id"]:d["record_count"] for d in ds}
+    raw=scope(spark,EVENTS,bids)
+    c=classify(raw).persist(StorageLevel.MEMORY_AND_DISK)
+    try:
+        t=monotonic()
+        valid,rejected=split(c)
+        wide,_=build_metrics(c)
+        rows=wide.collect()
+        require(len(rows)==len(expected) and {r.batch_id:r.input_records for r in rows}==expected
+                and all(r.input_records==r.VALID_EVENTS+r.REJECTED_EVENTS for r in rows),
                 "DQ per-batch reconciliation failed")
-        expected_v = {r.batch_id: r.VALID_EVENTS for r in rows}
-        expected_q = {r.batch_id: r.REJECTED_EVENTS for r in rows}
-        v, q = sum(expected_v.values()), sum(expected_q.values())
-        # Materialize only batch-level aggregates locally; never collect raw events.
-        rule_names = [n for n in wide.columns if n not in ("batch_id", "source_id", "input_records")]
-        require(len(rule_names) == 12, "Expected 12 DQ rules")
-        metric_records = [(r.batch_id, r.source_id, name, r.input_records, r[name])
-                          for r in rows for name in rule_names]
-        metrics = spark.createDataFrame(metric_records,
+        expected_v={r.batch_id:r.VALID_EVENTS for r in rows}
+        expected_q={r.batch_id:r.REJECTED_EVENTS for r in rows}
+        v,q=sum(expected_v.values()),sum(expected_q.values())
+        rule_names=[n for n in wide.columns if n not in ("batch_id","source_id","input_records")]
+        require(len(rule_names)==12,"Expected 12 DQ rules")
+        metric_records=[(r.batch_id,r.source_id,name,r.input_records,r[name])
+                        for r in rows for name in rule_names]
+        metrics=spark.createDataFrame(metric_records,
             "batch_id string, source_id string, rule_name string, input_records long, affected_records long")
-        # Fresh-only fast path. An orphan in any output table is not silently adopted.
-        def scoped(table):
-            return spark.table(table).where(F.col("batch_id").isin(*bids))
-        existing = scoped(FACT).select("batch_id").limit(1).unionByName(
-            scoped(QUARANTINE).select("batch_id").limit(1)).unionByName(
-            scoped(METRICS).select("batch_id").limit(1))
-        require(not existing.take(1), "Unexpected orphan Silver/DQ rows in a fresh group")
-        # Global keys preserve the original idempotency semantics. No destructive writes.
-        def merge(table, df, condition):
-            name = "_fast_" + table.split(".")[-1]
-            df.createOrReplaceTempView(name)
-            try:
-                spark.sql(f"MERGE INTO {table} t USING {name} s ON {condition} WHEN NOT MATCHED THEN INSERT *")
-            finally:
-                spark.catalog.dropTempView(name)
         if q:
             require(not rejected.where(F.col("reason").isNull() |
-                        (F.length("reason")==0) | F.col("raw_payload").isNull()).take(1),
-                    "Quarantine reason/payload missing")
-            merge(QUARANTINE, rejected.withColumn("observed_at", F.current_timestamp()),
-                  "t.event_id=s.event_id")
-        merge(METRICS, metrics.withColumn("measured_at", F.current_timestamp()),
-              "t.batch_id=s.batch_id AND t.rule_name=s.rule_name")
-        if v:
-            merge(FACT, valid, "t.event_id=s.event_id")
-        # One bounded reconciliation action for all three outputs. Exact payload
-        # comparisons on retry remain in run_day; route/global exact IDs in final audit.
-        def counts(table, key, time_col, kind):
-            return scoped(table).groupBy("batch_id").agg(
-                F.count("*").alias("n"), F.countDistinct(key).alias("u"),
-                F.sum(F.when(F.col(time_col).isNull(),1).otherwise(0)).alias("bad")
-            ).withColumn("kind", F.lit(kind))
-        stat = counts(FACT,"event_id","ingested_at","fact").unionByName(
-            counts(QUARANTINE,"event_id","observed_at","quarantine")).unionByName(
-            counts(METRICS,"rule_name","measured_at","metric")).collect()
-        want = {("fact",b):n for b,n in expected_v.items() if n}
-        want.update({("quarantine",b):n for b,n in expected_q.items() if n})
-        want.update({("metric",b):12 for b in bids})
-        require({(r.kind,r.batch_id):r.n for r in stat} == want and
-                all(r.n == r.u and r.bad == 0 for r in stat),
-                "Persisted Silver/DQ counts or keys mismatch")
-        # Metrics are small; ensure exact values once before transition.
-        actual = scoped(METRICS).select("batch_id","source_id","rule_name","input_records","affected_records").collect()
-        require(sorted(tuple(r) for r in actual) == sorted(metric_records), "Persisted DQ metric values mismatch")
-        ids = ",".join("'" + b + "'" for b in bids)
-        spark.sql(f"""UPDATE {MANIFEST} SET status='SILVER_READY',
-            completed_at=current_timestamp(), error_message=NULL
-            WHERE batch_id IN ({ids}) AND status='BRONZE_READY'""")
-        states = {r.batch_id:r.status for r in spark.table(MANIFEST).where(F.col("batch_id").isin(*bids))
-                  .select("batch_id","status").collect()}
-        require(states == {b:"SILVER_READY" for b in bids}, "Manifest transition failed")
+                (F.length("reason")==0) | F.col("raw_payload").isNull()).take(1),
+                "Quarantine reason/payload missing")
+        step_done("silver","classify_dq",t)
+        # Expected fact timestamps already originate from immutable Bronze.
+        specs=[
+            ("quarantine",QUARANTINE,rejected,["event_id"],"observed_at",expected_q),
+            ("metric",METRICS,metrics,["batch_id","rule_name"],"measured_at",{b:12 for b in bids}),
+            ("fact",FACT,valid,["event_id"],"ingested_at",expected_v),
+        ]
+        want={(kind,b):n for kind,_,_,_,_,counts in specs for b,n in counts.items() if n}
+        t=monotonic()
+        before={}
+        if fresh:
+            existing=union_frames([scope(spark,table,bids).select("batch_id").limit(1)
+                                   for _,table,_,_,_,_ in specs])
+            require(not existing.take(1),"Unexpected orphan Silver/DQ output in fresh batch")
+        else:
+            # One grouped action for existing scoped rows in all three outputs.
+            current=union_frames([scope(spark,table,bids).groupBy("batch_id")
+                     .agg(F.count("*").alias("n")).withColumn("kind",F.lit(kind))
+                     for kind,table,_,_,_,_ in specs]).collect()
+            scoped={(r.kind,r.batch_id):r.n for r in current}
+            require(len(scoped)==len(current),"Duplicate scoped reconciliation stats")
+            # One global match action for all expected outputs. Zero-output kinds
+            # cannot contain scoped rows. Compare payload exactly, all keys global.
+            checks=[match_stats(df,spark.table(table),keys,ts,kind)
+                    for kind,table,df,keys,ts,counts in specs if sum(counts.values())]
+            found=union_frames(checks).collect()
+            before=matched_counts([((r.kind,r.batch_id),r.n,r.matched,r.bad)
+                                   for r in found],want,scoped)
+        # Preserve the V2 strict recovery cross-table check. The normal
+        # fresh path retains V2's scope orphan guard + deterministic split +
+        # global insert-only key MERGE and final exact-ID audit.
+        if not fresh:
+            opposite=[]
+            if v:
+                opposite.append(spark.table(QUARANTINE).select("event_id").join(
+                    valid.select("event_id"),"event_id","left_semi").limit(1))
+            if q:
+                opposite.append(spark.table(FACT).select("event_id").join(
+                    rejected.select("event_id"),"event_id","left_semi").limit(1))
+            if opposite:
+                require(not union_frames(opposite).take(1),"Event in wrong Silver/DQ output")
+        step_done("silver","existing_reconcile",t)
+        t=monotonic()
+        changed=[]
+        insert_counts={}
+        for kind,table,df,keys,ts,counts in specs:
+            missing=sum(n-before.get((kind,b),0) for b,n in counts.items())
+            require(missing>=0,"Negative missing output")
+            insert_counts[kind]=missing
+            if not missing:
+                continue
+            if kind!="fact":
+                df=df.withColumn(ts,F.current_timestamp())
+            view="_fast_"+table.split(".")[-1]
+            df.createOrReplaceTempView(view)
+            try:
+                cond=" AND ".join("t."+k+"=s."+k for k in keys)
+                spark.sql(f"MERGE INTO {table} t USING {view} s ON {cond} WHEN NOT MATCHED THEN INSERT *")
+            finally:
+                spark.catalog.dropTempView(view)
+            changed.append(kind)
+        step_done("silver","merge",t)
+        t=monotonic()
+        if fresh:
+            # Normal path: counts/unique IDs/timestamps for fact + quarantine.
+            # The small 12-rule metric table is compared exactly in the SAME
+            # Spark action, not a second collect.
+            checks=[]
+            for kind,table,df,keys,ts,_ in specs:
+                saved=scope(spark,table,bids)
+                if kind=="metric":
+                    checks.append(exact_stats(df,saved,keys,ts,kind)
+                                  .select("batch_id","n","bad","kind"))
+                else:
+                    checks.append(saved.groupBy("batch_id").agg(
+                        F.count("*").alias("n"),F.countDistinct(*keys).alias("u"),
+                        F.sum(F.when(F.col(ts).isNull(),1).otherwise(0)).alias("bad"))
+                        .withColumn("bad",F.col("bad")+F.when(F.col("n")!=F.col("u"),1).otherwise(0))
+                        .withColumn("kind",F.lit(kind)).select("batch_id","n","bad","kind"))
+            stat=union_frames(checks).collect()
+            require(exact_stats_ok([((r.kind,r.batch_id),r.n,r.bad) for r in stat],want),
+                    "Persisted Silver/DQ counts, keys or metric values mismatch")
+        elif changed:
+            # Only tables that changed need rechecking. Other tables were proven
+            # exact before and were not mutated. One exact scoped action.
+            checks=[exact_stats(df,scope(spark,table,bids),keys,ts,kind)
+                    for kind,table,df,keys,ts,_ in specs if kind in changed]
+            stat=union_frames(checks).collect()
+            want_changed={key:n for key,n in want.items() if key[0] in changed}
+            require(exact_stats_ok([((r.kind,r.batch_id),r.n,r.bad) for r in stat],want_changed),
+                    "Persisted Silver/DQ exact output mismatch")
+        step_done("silver","persisted_reconcile",t)
         print(f"ETL07_DONE input={v+q} valid={v} rejected={q}",flush=True)
         print(f"ETL08_DONE quarantine={q} metrics={len(metric_records)}",flush=True)
-        print(f"ETL09_DONE fact={v} inserted={v} unique={v}",flush=True)
-        return {"input":v+q,"valid":v,"rejected":q,"fact_inserted":v}
+        t=monotonic()
+        ids=",".join("'"+b+"'" for b in bids)
+        spark.sql(f"""UPDATE {MANIFEST} SET status='SILVER_READY',
+                       completed_at=current_timestamp(), error_message=NULL
+                       WHERE batch_id IN ({ids}) AND status='BRONZE_READY'""")
+        states=scope(spark,MANIFEST,bids).select("batch_id","status").collect()
+        require(len(states)==len(bids) and {r.batch_id:r.status for r in states}
+                =={b:"SILVER_READY" for b in bids},"Manifest transition failed")
+        step_done("silver","manifest_commit",t)
+        print(f"ETL09_DONE fact={v} inserted={insert_counts['fact']} unique={v}",flush=True)
+        return {"input":v+q,"valid":v,"rejected":q,"fact_inserted":insert_counts["fact"]}
     finally:
         c.unpersist()
 
@@ -309,23 +488,29 @@ def main():
                 require(all(r[k]==template[k] for k in IMMUTABLE) and r["status"] in STATUSES,
                         "Existing immutable manifest conflict")
         inserted = {"bronze_inserted":0,"fact_inserted":0}
-        skipped = [d for d in ds if d["batch_id"] in old and old[d["batch_id"]]["status"] in READY]
-        skip_ids = {d["batch_id"] for d in skipped}
-        pending = [d for d in ds if d["batch_id"] not in skip_ids]
-        print("FAST_RESUME "+json.dumps({"skip_committed":len(skipped),"pending":len(pending),
-              "skip_records":sum(d["record_count"] for d in skipped),"group_chunks":GROUP_CHUNKS}),flush=True)
-        for i in range(0,len(pending),GROUP_CHUNKS):
-            group=pending[i:i+GROUP_CHUNKS]
-            group_bids=[d["batch_id"] for d in group]
-            fresh=all(b not in old for b in group_bids)
+        skipped, groups = make_schedule(ds, old, READY, GROUP_CHUNKS)
+        print("FAST_RESUME "+json.dumps({"version":3,
+              "skip_committed":len(skipped),"pending":len(ds)-len(skipped),
+              "skip_records":sum(d["record_count"] for d in skipped),
+              "group_chunks":GROUP_CHUNKS,
+              "paths":{p:sum(len(g) for k,g in groups if k==p)
+                       for p in ("bronze-ready","strict-retry","fresh")}}),flush=True)
+        for number,(path,group) in enumerate(groups,1):
             tgroup=monotonic()
-            print("FAST_GROUP_START "+json.dumps({"group":i//GROUP_CHUNKS+1,"chunks":len(group),
-                  "records":sum(d["record_count"] for d in group),"path":"fresh" if fresh else "strict-retry"}),flush=True)
-            b=bulk_bronze(spark,group,stage["logical_records"],fresh=fresh)
-            s=fresh_silver(spark,group) if fresh else run_silver(spark,cfg,group_bids,group_bids[0])
+            print("FAST_GROUP_START "+json.dumps({"group":number,"groups_total":len(groups),
+                  "chunks":len(group),"records":sum(d["record_count"] for d in group),
+                  "path":path}),flush=True)
+            fresh=path=="fresh"
+            if path=="bronze-ready":
+                b=reuse_bronze(spark,group,stage["logical_records"])
+            else:
+                b=bulk_bronze(spark,group,stage["logical_records"],old,fresh=fresh)
+            print("FAST_BRONZE_DONE "+json.dumps({"group":number,**b}),flush=True)
+            s=resume_silver(spark,group,fresh=fresh)
             require(b["input"]==s["input"],"Bronze/Silver count mismatch")
-            inserted["bronze_inserted"]+=b["inserted"];inserted["fact_inserted"]+=s["fact_inserted"]
-            print("RANGE_GROUP "+json.dumps({"group":i//GROUP_CHUNKS+1,**b,"silver":s,
+            inserted["bronze_inserted"]+=b["inserted"]
+            inserted["fact_inserted"]+=s["fact_inserted"]
+            print("RANGE_GROUP "+json.dumps({"group":number,**b,"silver":s,
                   "seconds":round(monotonic()-tgroup,2),"total_inserted":inserted}),flush=True)
         totals=route_totals(spark,ds)|inserted
         require(totals["input"]==stage["selected_records"]==totals["valid"]+totals["rejected"],
