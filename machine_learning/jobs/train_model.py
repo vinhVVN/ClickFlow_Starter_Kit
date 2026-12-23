@@ -3,7 +3,8 @@
 import argparse
 import json
 
-from machine_learning.model import choose_threshold, evaluate_epp_model, score_epp_model, train_epp_model
+from machine_learning.model import (choose_threshold, evaluate_epp_model, score_epp_model,
+                                    train_epp_model, validate_training_splits)
 from machine_learning.registry import (
     build_epp_registry_record, make_epp_model_version, register_epp_model, save_epp_model,
 )
@@ -17,6 +18,8 @@ def run_ml13(spark, batch_id: str, policy_version: str = "epp_v4_cosmetics_t05",
         & (F.col("observation_interaction_count") == observation_t)
         & F.coalesce(F.col("is_current"), F.lit(False))
     )
+    split_counts = validate_training_splits(features, observation_t)
+    print("EPP_TRAIN_SPLIT_COUNTS " + json.dumps(split_counts, sort_keys=True), flush=True)
     model, training_seconds = train_epp_model(features, observation_t)
     validation_scored = score_epp_model(model, features.filter("split = 'validation' AND label IS NOT NULL"))
     threshold, threshold_metrics = choose_threshold(validation_scored)

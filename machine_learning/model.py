@@ -46,6 +46,21 @@ def _validate_dataset(dataset: DataFrame, observation_t: int) -> None:
         raise ValueError("Gold feature chứa T khác policy đang train")
 
 
+def validate_training_splits(dataset: DataFrame, observation_t: int) -> dict:
+    """Chặn train/eval nếu split có nhãn thiếu một trong hai lớp."""
+    _validate_dataset(dataset, observation_t)
+    counts = (dataset.filter(F.col("split").isin("train", "validation", "test")
+                             & F.col("label").isNotNull())
+              .groupBy("split", "label").count().collect())
+    result = {split: {} for split in ("train", "validation", "test")}
+    for row in counts:
+        result[row["split"]][row["label"]] = row["count"]
+    for split, classes in result.items():
+        if set(classes) != {0, 1}:
+            raise ValueError(f"{split} phải có cả label 0 và 1; thực tế: {classes}")
+    return result
+
+
 def train_epp_model(dataset: DataFrame, observation_t: int = 5,
                     num_trees: int = 200, max_depth: int = 8,
                     min_instances_per_node: int = 2):

@@ -1,4 +1,8 @@
 # CHANGELOG
+## 23/12/2026 — TV4 chặn train khi thiếu split đánh giá
+- ML13 kiểm tra train, validation và test đều có label 0 và 1 trước khi fit, lưu artifact hoặc đăng ký model; log số hàng theo lớp khi đủ. Không thay split, feature hay policy.
+- Fixture Spark local `test_epp_train_readiness.py`: 2/2 PASS, gồm thiếu validation không fit/lưu/đăng ký. Chưa kiểm thử trên YARN, dữ liệu thật hoặc Delta; điều kiện đủ hai lớp không thay thế kiểm tra leakage và độ đại diện mẫu.
+
 ## 22/12/2026 — TV4 đề xuất EPP cho bảng feature dùng chung
 - Leader duyệt hướng schema EPP 14 feature theo xác nhận người dùng; đồng bộ JSON/DDL/config, feature writer, train filter, prediction view và tài liệu. Chỉ là thay đổi trong workspace, chưa triển khai bảng/view cluster.
 - Feature ID theo session/cutoff/policy; full snapshot ghi `feature_updated_at`, vô hiệu hóa feature không còn trong snapshot; view dự kiến ẩn prediction cũ. Job yêu cầu operator xác nhận Silver ổn định và đầy đủ, một writer. `CREATE IF NOT EXISTS` không migrate bảng/view hiện có.

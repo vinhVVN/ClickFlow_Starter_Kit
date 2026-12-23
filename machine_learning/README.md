@@ -10,4 +10,6 @@ Luồng đang tích hợp đọc `silver.fact_events`, `silver.fact_sessions`, `
 
 Train và inference nằm ở `jobs/train_model.py`, `jobs/predict_model.py`. Train chỉ lấy current features, split train và nhãn hợp lệ; inference dùng đúng model ACTIVE. Metric job train hiện mới in log, chưa chứng minh đã ghi `gold.ml_evaluation`.
 
+Trước khi fit hoặc lưu model, train kiểm tra mỗi split train/validation/test có cả label 0 và 1; nếu thiếu thì fail và in split thiếu, không đăng ký model. Khi đủ, log `EPP_TRAIN_SPLIT_COUNTS` ghi số hàng theo lớp. Kiểm tra này không chứng minh số mẫu đủ lớn hay không có leakage. Job vẫn mặc định kích hoạt model sau train, vì vậy chỉ chạy trong catalog sandbox đã xác nhận cho đến khi owner duyệt cutover và kết quả đánh giá. Một batch ID đã lưu artifact không thể chạy lại bằng cách overwrite.
+
 Kiểm thử local và điểm còn chặn cluster được liệt kê trong tài liệu migration. Không báo hoàn thành cluster chỉ vì fixture Spark/DataFrame PASS; cần Delta MERGE, view, retry, backup và rollback được kiểm chứng riêng.
