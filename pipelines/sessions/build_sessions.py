@@ -79,7 +79,24 @@ def check_ready_batches(events, progress, manifest):
                   "Missing source progress")
 
 
-def build_sessions(spark, batch, *, config=None):
+def affected_sessions(spark, valid, sessions, batch):
+    """Include coverage changes and recover missing pairs after interrupted writes."""
+    old = spark.table(SESSIONS)
+    keys = ["session_key", "product_key"]
+    current = valid.select(*keys).distinct()
+    previous = spark.table(PAIRS).select(*keys)
+    require_empty(old.alias("o").join(sessions.alias("n"), "session_key", "left")
+                  .where("n.event_count IS NULL OR n.event_count < o.event_count"),
+                  "Silver session history shrank")
+    require_empty(previous.join(current, keys, "left_anti"), "Silver pair history shrank")
+    changed = sessions.drop("updated_batch_id").exceptAll(old.drop("updated_batch_id"))
+    touched = valid.where(C("batch_id") == batch)
+    missing = current.join(previous, keys, "left_anti")
+    return (changed.select("session_key").union(touched.select("session_key"))
+            .union(missing.select("session_key")).distinct())
+
+
+def build_sessions(spark, batch, *, config=None, incremental=False):
     tables = ("silver.fact_events", "silver.source_progress", SESSIONS, PRODUCTS, PAIRS)
     if spark.sparkContext.master == "yarn":
         tables += ("bronze.ingestion_manifest",)
@@ -98,6 +115,17 @@ def build_sessions(spark, batch, *, config=None):
         cached.append(sessions)
         dim = dimension(events, batch).persist()
         cached.append(dim)
+        total, eligible = events.agg(F.count("*"), F.count("session_key")).first()
+        if (sessions.agg(F.sum("event_count")).first()[0] or 0) != eligible:
+            raise ValueError("Event count mismatch")
+        if incremental:
+            keys = affected_sessions(spark, valid, sessions, batch).persist()
+            cached.append(keys)
+            valid = valid.join(keys, "session_key", "left_semi")
+            sessions = sessions.join(keys, "session_key", "left_semi").persist()
+            cached.append(sessions)
+            require_empty(spark.table(PRODUCTS).join(dim, "product_key", "left_anti"),
+                          "Silver product history shrank")
         pairs = session_products(valid, sessions, batch).persist()
         cached.append(pairs)
         tables = [(SESSIONS, sessions, ["session_key"]), (PRODUCTS, dim, ["product_key"]),
@@ -108,21 +136,25 @@ def build_sessions(spark, batch, *, config=None):
         totals = pairs.groupBy("session_key").agg(F.count("*").alias("unique_products"),
                                                   *(F.sum(k).alias(k) for k in metrics))
         require_empty(sessions.select(*totals.columns).exceptAll(totals), "Session/product totals mismatch")
-        total, eligible = events.agg(F.count("*"), F.count("session_key")).first()
-        if (sessions.agg(F.sum("event_count")).first()[0] or 0) != eligible:
-            raise ValueError("Event count mismatch")
-        for name, df, keys in tables:
+        report = dict(events=total, missing_session=total-eligible, sessions=sessions.count(),
+                      products=dim.count(), pairs=pairs.count(), batch=batch)
+        # Commit sessions last so a retry can still detect coverage-only changes.
+        for name, df, keys in reversed(tables):
+            condition = ""
+            if incremental:
+                same = " AND ".join(f"t.{c} <=> s.{c}" for c in df.columns
+                                    if c != "updated_batch_id")
+                condition = f" AND NOT ({same})"
             match = " AND ".join(f"t.{k}=s.{k}" for k in keys)
             # Delta SQL works with the cluster JARs alone. Names and keys are constants.
             df.createOrReplaceTempView("tv3_silver_updates")
             try:
                 spark.sql(f"""MERGE INTO {name} t USING tv3_silver_updates s ON {match}
-                              WHEN MATCHED THEN UPDATE SET *
+                              WHEN MATCHED{condition} THEN UPDATE SET *
                               WHEN NOT MATCHED THEN INSERT *""").collect()
             finally:
                 spark.catalog.dropTempView("tv3_silver_updates")
-        return dict(events=total, missing_session=total-eligible, sessions=sessions.count(),
-                    products=dim.count(), pairs=pairs.count(), batch=batch)
+        return report
     finally:
         for frame in reversed(cached):
             frame.unpersist()

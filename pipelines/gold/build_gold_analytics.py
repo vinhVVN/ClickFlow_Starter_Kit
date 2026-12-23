@@ -92,16 +92,27 @@ def stage_business(spark, batch, *, config):
     return _stage(spark, batch, config, full=True)
 
 
-def _stage(spark, batch, config, *, full):
+def run_ana12(spark, batch, *, config):
+    """Single-writer Silver refresh and business staging. TV2 owns publication."""
+    validate_config(config)
+    return _stage(spark, batch, config, full=True, incremental=True)
+
+
+def _stage(spark, batch, config, *, full, incremental=False):
     tables = (SESSIONS, PRODUCTS, PAIRS, "gold.publish_state", DAILY, CATEGORY, CART)
     if full:
         tables += ("silver.fact_events", PERFORMANCE, JOURNEY, HOURLY)
     guard(spark, batch, config, tables)
     require_empty(spark.table("gold.publish_state").where(
         (C("stream_name") == "business") & (C("run_id") == batch)), "Published run is immutable")
-    for name in (SESSIONS, PRODUCTS, PAIRS):
-        require_empty(spark.table(name).where(~C("updated_batch_id").eqNullSafe(F.lit(batch))),
-                      "Incomplete Silver refresh: " + name)
+    if incremental:
+        from pipelines.sessions.build_sessions import build_sessions
+        silver = build_sessions(spark, batch, config=config, incremental=True)
+        print("ANA12 Silver candidates", silver, flush=True)
+    else:
+        for name in (SESSIONS, PRODUCTS, PAIRS):
+            require_empty(spark.table(name).where(~C("updated_batch_id").eqNullSafe(F.lit(batch))),
+                          "Incomplete Silver refresh: " + name)
     if not spark.table(PRODUCTS).limit(1).count():
         raise ValueError("Run ANA05–06 first")
     base = finalized_pairs(spark.table(PAIRS), spark.table(PRODUCTS)).persist()

@@ -21,7 +21,7 @@ def check(ok, message):
     print("PASS", message, flush=True)
 
 
-def verify(s, tmp, *, full=False):
+def verify(s, tmp, *, full=False, incremental=False):
     gold = [DAILY, CATEGORY, CART]
     stage = stage_ana07_08
     if full:
@@ -75,6 +75,8 @@ def verify(s, tmp, *, full=False):
         else:
             raise AssertionError(label)
     out = ROOT / "results" / ("ana09_11" if full else "ana05_08")
+    if incremental:
+        out = tmp / "ana12"
     out.mkdir(parents=True, exist_ok=True)
     original = rows[0]["batch_id"]
 
@@ -91,11 +93,14 @@ def verify(s, tmp, *, full=False):
         return data
 
     def run(batch, label, late=False):
-        report = build_sessions(s, batch, config=config)
-        print(label, report, flush=True)
-        check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
-              == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
-        report = stage(s, batch, config=config)
+        if incremental and late:
+            report = run_ana12(s, batch, config=config)
+        else:
+            report = build_sessions(s, batch, config=config)
+            print(label, report, flush=True)
+            check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
+                  == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
+            report = stage(s, batch, config=config)
         check(report["staged"] == gold and report["published"] is False, "Expected staging scope")
         print(report, flush=True)
         data = snapshot(batch)
@@ -131,10 +136,11 @@ def verify(s, tmp, *, full=False):
                 module.verify_snapshot(data, late)
         return data
 
+    from pipelines.gold.build_gold_analytics import run_ana12
     initial = run(original, "initial")
     s.sql(f"INSERT INTO gold.publish_state SELECT 'business','{original}',current_timestamp()")
     try:
-        stage(s, original, config=config)
+        (run_ana12 if incremental else stage)(s, original, config=config)
     except ValueError as exc:
         check("immutable" in str(exc), "Reject writes to active run")
     else:
@@ -144,6 +150,25 @@ def verify(s, tmp, *, full=False):
                        event_time=late["ts"].isoformat(),batch_id="late_test")]),"fact_events")
     changed = run("late_test","late",True)
     check(run("late_test","retry",True)==changed,f"Retry identical across all {len(gold)+3} tables, all columns")
+    if incremental:
+        for name in (SESSIONS, PAIRS):
+            updated = [r for r in changed[name] if r["updated_batch_id"] == "late_test"]
+            check(len(updated) == 1, name + " only S2 changed")
+        rebuilt = build_sessions(s, "late_test", config=config)
+        check(rebuilt["sessions"] == 4, "Full comparison baseline")
+        stage(s, "late_test", config=config)
+        reference = snapshot("late_test")
+        def business(data):
+            return {name: [{k:v for k,v in row.items() if k != "updated_batch_id"}
+                           for row in rows] for name, rows in data.items()}
+        check(business(reference) == business(changed), "Incremental equals full rebuild on nine tables")
+        for end, expected in (("2019-10-03 00:01:00", False), ("2019-10-04 00:00:00", True)):
+            s.sql(f"UPDATE silver.source_progress SET complete_through=timestamp'{end}' "
+                  "WHERE source_id='cosmetics'")
+            build_sessions(s, "late_test", config=config, incremental=True)
+            for name in (SESSIONS, PAIRS):
+                flags = s.table(name).where("source_id='cosmetics'").select("is_finalized").collect()
+                check(flags == [(expected,)], name + " coverage-only finalized=" + str(expected))
     for name in gold:
         visible = s.table(name.replace("gold.","gold.v_")).orderBy(*spec[name]["key"]).collect()
         check([x.asDict() for x in visible]==initial[name], name+" previous snapshot preserved in view")
@@ -162,6 +187,7 @@ if __name__=="__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true", help="Include ANA09–11 and test all six Gold tables")
+    parser.add_argument("--incremental", action="store_true", help="Include full suite and ANA12")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="clickflow_tv3_") as folder:
         path = Path(folder)
@@ -176,6 +202,6 @@ if __name__=="__main__":
             spark.sparkContext.setLogLevel("ERROR")
             if not spark.sparkContext.master.startswith("local[") or spark.catalog.listTables("default"):
                 raise RuntimeError("Requires an isolated local process")
-            verify(spark, path, full=args.full)
+            verify(spark, path, full=args.full or args.incremental, incremental=args.incremental)
         finally:
             spark.stop()
