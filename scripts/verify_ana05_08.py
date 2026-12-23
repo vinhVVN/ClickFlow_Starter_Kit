@@ -6,9 +6,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from pipelines.sessions.build_sessions import build_sessions, SESSIONS, PAIRS, PRODUCTS
+from pipelines.sessions.build_sessions import build_sessions, check_ready_batches, SESSIONS, PAIRS, PRODUCTS
 from pipelines.gold.build_gold_analytics import stage_ana07_08, DAILY, CATEGORY, CART
 from common.identity import session_key
+from common.config_loader import load_config
 from pipelines.sessions.reconstruct_sessions import prepare, ordered_events, session_frame, inspect_batch, validate
 from pyspark.sql import SparkSession, functions as F
 from reference_logic import events
@@ -20,7 +21,18 @@ def check(ok, message):
     print("PASS", message, flush=True)
 
 
-def verify(s, tmp):
+def verify(s, tmp, *, full=False, incremental=False):
+    gold = [DAILY, CATEGORY, CART]
+    stage = stage_ana07_08
+    if full:
+        import verify_ana09, verify_ana10, verify_ana11
+        from pipelines.gold.build_gold_analytics import PERFORMANCE, JOURNEY, HOURLY, stage_business
+        gold.extend([PERFORMANCE, JOURNEY, HOURLY])
+        stage = stage_business
+        for module in (verify_ana09, verify_ana10, verify_ana11):
+            module.verify(s)
+    config = load_config(ROOT/"configs/local.yaml")
+    config["storage"]["root"] = tmp.as_uri()
     spec = json.loads((ROOT/"contracts/tables.json").read_text())["tables"]
     ddl = (ROOT/"contracts/create_tables.sql").read_text()
     for stmt in ddl.replace("${ROOT}", tmp.as_uri()).split(";"):
@@ -52,13 +64,25 @@ def verify(s, tmp):
         FROM silver.fact_events GROUP BY source_id""")
     progress = s.table("silver.source_progress")
     raw = s.table("silver.fact_events")
-    out = ROOT / "results/ana05_08"
+    manifest = raw.select("source_id", "batch_id").distinct()
+    check_ready_batches(raw, progress, manifest.withColumn("status", F.lit("SILVER_READY")))
+    for label, sources, status in (("Unready Silver batch", progress, "BRONZE_READY"),
+                                   ("Missing source progress", progress.limit(0), "PUBLISHED")):
+        try:
+            check_ready_batches(raw, sources, manifest.withColumn("status", F.lit(status)))
+        except ValueError as exc:
+            check(label in str(exc), label)
+        else:
+            raise AssertionError(label)
+    out = ROOT / "results" / ("ana09_11" if full else "ana05_08")
+    if incremental:
+        out = tmp / "ana12"
     out.mkdir(parents=True, exist_ok=True)
     original = rows[0]["batch_id"]
 
     def snapshot(batch):
         data = {}
-        for name in [SESSIONS, PRODUCTS, PAIRS, DAILY, CATEGORY, CART]:
+        for name in [SESSIONS, PRODUCTS, PAIRS, *gold]:
             df = s.table(name)
             if name.startswith("gold."):
                 df = df.where(F.col("run_id") == batch)
@@ -69,11 +93,16 @@ def verify(s, tmp):
         return data
 
     def run(batch, label, late=False):
-        report = build_sessions(s, batch)
-        print(label, report, flush=True)
-        check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
-              == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
-        print(stage_ana07_08(s, batch), flush=True)
+        if incremental and late:
+            report = run_ana12(s, batch, config=config)
+        else:
+            report = build_sessions(s, batch, config=config)
+            print(label, report, flush=True)
+            check([report[k] for k in ["events","sessions","products","pairs","missing_session"]]
+                  == [10+late,4,3,5,0], "ANA05–06 Silver reconciliation")
+            report = stage(s, batch, config=config)
+        check(report["staged"] == gold and report["published"] is False, "Expected staging scope")
+        print(report, flush=True)
         data = snapshot(batch)
         (out/(label+".json")).write_text(json.dumps(data, default=str, indent=2)+"\n")
         sessions = {x["user_key"]: x for x in data[SESSIONS]}
@@ -102,12 +131,16 @@ def verify(s, tmp):
               m["abandoned_pairs"]==1-late and m["abandonment_rate"]==(1-late)/2 and
               c["cart_pairs"]==c["abandoned_pairs"]==c["remove_pairs"]==c["abandonment_rate"]==1,
               f"ANA08 abandoned={2-late}/3 remove=1")
+        if full:
+            for module in (verify_ana09, verify_ana10, verify_ana11):
+                module.verify_snapshot(data, late)
         return data
 
+    from pipelines.gold.build_gold_analytics import run_ana12
     initial = run(original, "initial")
     s.sql(f"INSERT INTO gold.publish_state SELECT 'business','{original}',current_timestamp()")
     try:
-        stage_ana07_08(s, original)
+        (run_ana12 if incremental else stage)(s, original, config=config)
     except ValueError as exc:
         check("immutable" in str(exc), "Reject writes to active run")
     else:
@@ -116,8 +149,27 @@ def verify(s, tmp):
     insert(frame([dict(rows[4],event_id=late["event_id"],event_type="purchase",
                        event_time=late["ts"].isoformat(),batch_id="late_test")]),"fact_events")
     changed = run("late_test","late",True)
-    check(run("late_test","retry",True)==changed,"Retry identical across all six tables, all columns")
-    for name in (DAILY,CATEGORY,CART):
+    check(run("late_test","retry",True)==changed,f"Retry identical across all {len(gold)+3} tables, all columns")
+    if incremental:
+        for name in (SESSIONS, PAIRS):
+            updated = [r for r in changed[name] if r["updated_batch_id"] == "late_test"]
+            check(len(updated) == 1, name + " only S2 changed")
+        rebuilt = build_sessions(s, "late_test", config=config)
+        check(rebuilt["sessions"] == 4, "Full comparison baseline")
+        stage(s, "late_test", config=config)
+        reference = snapshot("late_test")
+        def business(data):
+            return {name: [{k:v for k,v in row.items() if k != "updated_batch_id"}
+                           for row in rows] for name, rows in data.items()}
+        check(business(reference) == business(changed), "Incremental equals full rebuild on nine tables")
+        for end, expected in (("2019-10-03 00:01:00", False), ("2019-10-04 00:00:00", True)):
+            s.sql(f"UPDATE silver.source_progress SET complete_through=timestamp'{end}' "
+                  "WHERE source_id='cosmetics'")
+            build_sessions(s, "late_test", config=config, incremental=True)
+            for name in (SESSIONS, PAIRS):
+                flags = s.table(name).where("source_id='cosmetics'").select("is_finalized").collect()
+                check(flags == [(expected,)], name + " coverage-only finalized=" + str(expected))
+    for name in gold:
         visible = s.table(name.replace("gold.","gold.v_")).orderBy(*spec[name]["key"]).collect()
         check([x.asDict() for x in visible]==initial[name], name+" previous snapshot preserved in view")
     check(s.table("gold.publish_state").select("run_id").collect()==[(original,)],"No TV3 publication")
@@ -132,6 +184,11 @@ def verify(s, tmp):
         check([x.asDict() for x in df.collect()]==expected, name+" S2 affected history equals full rebuild")
     print("PASS Delta integration complete")
 if __name__=="__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full", action="store_true", help="Include ANA09–11 and test all six Gold tables")
+    parser.add_argument("--incremental", action="store_true", help="Include full suite and ANA12")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="clickflow_tv3_") as folder:
         path = Path(folder)
         spark = (SparkSession.builder.master("local[2]").appName("ana05-08-fixture")
@@ -145,6 +202,6 @@ if __name__=="__main__":
             spark.sparkContext.setLogLevel("ERROR")
             if not spark.sparkContext.master.startswith("local[") or spark.catalog.listTables("default"):
                 raise RuntimeError("Requires an isolated local process")
-            verify(spark,path)
+            verify(spark, path, full=args.full or args.incremental, incremental=args.incremental)
         finally:
             spark.stop()
