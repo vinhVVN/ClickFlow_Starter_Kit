@@ -24,7 +24,7 @@ def upload_once(paths, dest):
     hdfs("-mkdir","-p",dest)
     old=list_names(dest)
     needed=[str(p) for p in paths if p.name not in old]
-    if needed: hdfs("-put",*needed,dest)
+    if needed: hdfs("-put","-t",2,*needed,dest)
     print("HDFS_TRANSFER "+json.dumps({"dest":dest,"uploaded":len(needed),"reused":len(paths)-len(needed)}),flush=True)
 
 def put_bytes_immutable(data, uri):

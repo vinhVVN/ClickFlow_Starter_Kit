@@ -9,7 +9,7 @@ catalog: {metastore_uri: 'thrift://cf-master:9083', hive_version: '2.3.9', hive_
 spark:
   master: yarn
   deploy_mode: client
-  driver_memory: 512m
+  driver_memory: 1536m
   executor_instances: 3
   executor_cores: 1
   executor_memory: 1024m

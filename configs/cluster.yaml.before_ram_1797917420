@@ -1,0 +1,23 @@
+project: {name: clickflow, timezone: UTC, contract_version: '1.0'}
+analytics: {session_timeout_minutes: 30, minimum_viewed_pairs: 100, strict_order: true}
+ml: {observation_events: 3, policy_version: 'v1', random_seed: 42, source_id: multi_category}
+pipeline: {schedule: '*/5 * * * *', max_active_runs: 1, retries: 2}
+
+mode: cluster
+storage: {root: 'hdfs://cf-master:9000/lakehouse', replication_factor: 2}
+catalog: {metastore_uri: 'thrift://cf-master:9083', hive_version: '2.3.9', hive_jars: builtin}
+spark:
+  master: yarn
+  deploy_mode: client
+  driver_memory: 512m
+  executor_instances: 3
+  executor_cores: 1
+  executor_memory: 1024m
+  executor_memory_overhead: 384m
+  shuffle_partitions: 24
+  python: /opt/bigdata/venv/bin/python
+  yarn_archive: 'hdfs://cf-master:9000/spark-jars/spark-libs.zip'
+  event_log_dir: 'hdfs://cf-master:9000/spark-logs'
+  event_log_enabled: true
+kafka: {bootstrap_servers: 'cf-master:9092', topic: clickflow.customer_events, partitions: 3, max_offsets_per_trigger: 10000}
+endpoints: {hdfs_ui: 'http://cf-master:9870', yarn_ui: 'http://cf-master:8088', history_ui: 'http://cf-master:18080', thrift: 'cf-master:10000', airflow: 'http://cf-master:8080', superset: 'http://cf-master:8090', postgres: 'cf-master:5432'}
