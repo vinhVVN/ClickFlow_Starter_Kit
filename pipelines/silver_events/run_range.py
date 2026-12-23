@@ -1,4 +1,4 @@
-"""ETL10 Fast Resume V3: state-aware, single-writer Delta recovery.
+"""ETL10 Fast Resume V3.1: state-aware Delta recovery, scoped MERGE tuning.
 Existing contracts, IDs, paths, manifests and route/audit semantics unchanged.
 """
 import json
@@ -24,6 +24,44 @@ from pathlib import Path
 MANIFEST = "bronze.ingestion_manifest"
 EVENTS = "bronze.events"
 GROUP_CHUNKS = 12  # at most 600k rows; not a Spark partition count
+MERGE_FROM = date(2019, 12, 1)
+MERGE_SHUFFLE_PARTITIONS = 24
+
+
+def merge_partitions_for(stage):
+    """Only new Cosmetics routes starting December 2019 or later."""
+    if (stage["source_id"] == "cosmetics"
+            and stage["mode"] in ("historical", "incremental")
+            and date.fromisoformat(stage["range"][0]) >= MERGE_FROM):
+        return MERGE_SHUFFLE_PARTITIONS
+    return None
+
+
+def tuned_merge(spark, table, view, keys, merge_partitions=None):
+    """Keep global insert-only key semantics; tune only large table MERGEs.
+    No extra Spark action, no table/manifest mutation beyond the original MERGE.
+    Restore the route setting before reconciliation or any subsequent operation.
+    """
+    cond = " AND ".join("t."+k+"=s."+k for k in keys)
+    sql = f"MERGE INTO {table} t USING {view} s ON {cond} WHEN NOT MATCHED THEN INSERT *"
+    if merge_partitions is None:
+        spark.sql(sql)
+        return
+    key = "spark.sql.shuffle.partitions"
+    previous = spark.conf.get(key)
+    chosen = str(merge_partitions) if table in (EVENTS, FACT) else previous
+    started = monotonic()
+    print("FAST_MERGE_START "+json.dumps({"table":table, "shuffle_partitions":int(chosen),
+          "previous_shuffle_partitions":int(previous)}),flush=True)
+    try:
+        if chosen != previous:
+            spark.conf.set(key, chosen)
+        spark.sql(sql)
+    finally:
+        if chosen != previous:
+            spark.conf.set(key, previous)
+    print("FAST_MERGE_DONE "+json.dumps({"table":table, "shuffle_partitions":int(chosen),
+          "seconds":round(monotonic()-started,2)}),flush=True)
 
 
 def load_range(spark, cfg, anchor):
@@ -178,7 +216,7 @@ def require_bronze_ready(spark, ds):
             for k in IMMUTABLE), "Expected immutable BRONZE_READY manifest")
 
 
-def bulk_bronze(spark, descriptors, logical_records, route_snapshot, fresh=False):
+def bulk_bronze(spark, descriptors, logical_records, route_snapshot, fresh=False, merge_partitions=None):
     bids = [d["batch_id"] for d in descriptors]
     expected = {d["batch_id"]:d["record_count"] for d in descriptors}
     total = sum(expected.values())
@@ -247,7 +285,7 @@ def bulk_bronze(spark, descriptors, logical_records, route_snapshot, fresh=False
             raw.withColumn("ingested_at",F.current_timestamp()).select(*[n for n,_ in EVENT_FIELDS]) \
                 .createOrReplaceTempView("range_events")
             try:
-                spark.sql(f"MERGE INTO {EVENTS} t USING range_events s ON t.event_id=s.event_id WHEN NOT MATCHED THEN INSERT *")
+                tuned_merge(spark,EVENTS,"range_events",["event_id"],merge_partitions)
             finally:
                 spark.catalog.dropTempView("range_events")
             step_done("bronze","merge",t)
@@ -297,7 +335,7 @@ def reuse_bronze(spark, ds, logical_records):
     return {"input":total,"before":total,"inserted":0,"after":total}
 
 
-def resume_silver(spark, ds, fresh=False):
+def resume_silver(spark, ds, fresh=False, merge_partitions=None):
     """Unified optimized Silver path; exact retry checks, bounded metadata,
     immutable insert-only writes. No preview/show and no repeated classify().
     """
@@ -382,8 +420,7 @@ def resume_silver(spark, ds, fresh=False):
             view="_fast_"+table.split(".")[-1]
             df.createOrReplaceTempView(view)
             try:
-                cond=" AND ".join("t."+k+"=s."+k for k in keys)
-                spark.sql(f"MERGE INTO {table} t USING {view} s ON {cond} WHEN NOT MATCHED THEN INSERT *")
+                tuned_merge(spark,table,view,keys,merge_partitions)
             finally:
                 spark.catalog.dropTempView(view)
             changed.append(kind)
@@ -475,6 +512,11 @@ def main():
             assert_target(spark,cfg,table,schemas[table])
         # Reduce task scheduling overhead on 3-core lab cluster. AQE remains enabled.
         spark.conf.set("spark.sql.shuffle.partitions","12")
+        merge_partitions = merge_partitions_for(stage)
+        if merge_partitions is not None:
+            print("FAST_MERGE_CONFIG "+json.dumps({"version":"3.1",
+                  "range":stage["range"],"route_shuffle_partitions":12,
+                  "event_merge_shuffle_partitions":merge_partitions}),flush=True)
         # Snapshot statuses once to avoid redoing completed groups after a failed task.
         # Only a single writer may run (existing Airflow pool and local runner lock).
         bids = [d["batch_id"] for d in ds]
@@ -489,7 +531,7 @@ def main():
                         "Existing immutable manifest conflict")
         inserted = {"bronze_inserted":0,"fact_inserted":0}
         skipped, groups = make_schedule(ds, old, READY, GROUP_CHUNKS)
-        print("FAST_RESUME "+json.dumps({"version":3,
+        print("FAST_RESUME "+json.dumps({"version":3.1 if merge_partitions is not None else 3,
               "skip_committed":len(skipped),"pending":len(ds)-len(skipped),
               "skip_records":sum(d["record_count"] for d in skipped),
               "group_chunks":GROUP_CHUNKS,
@@ -504,9 +546,10 @@ def main():
             if path=="bronze-ready":
                 b=reuse_bronze(spark,group,stage["logical_records"])
             else:
-                b=bulk_bronze(spark,group,stage["logical_records"],old,fresh=fresh)
+                b=bulk_bronze(spark,group,stage["logical_records"],old,fresh=fresh,
+                              merge_partitions=merge_partitions)
             print("FAST_BRONZE_DONE "+json.dumps({"group":number,**b}),flush=True)
-            s=resume_silver(spark,group,fresh=fresh)
+            s=resume_silver(spark,group,fresh=fresh,merge_partitions=merge_partitions)
             require(b["input"]==s["input"],"Bronze/Silver count mismatch")
             inserted["bronze_inserted"]+=b["inserted"]
             inserted["fact_inserted"]+=s["fact_inserted"]
