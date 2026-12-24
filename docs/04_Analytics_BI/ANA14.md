@@ -1,6 +1,6 @@
 # ANA14 · Dựng dashboard nghiệp vụ từ Gold
 
-**Trạng thái** Đã thử SQL với hai snapshot local. Chưa nghiệm thu trên Superset. Dùng kết nối Spark Thrift của TV1. Chạy [kiểm tra ANA13](../../dashboard/ana13_smoke.sql) trước khi tạo bốn virtual dataset từ [các truy vấn ANA14](../../dashboard/ana14_business.sql). Mỗi truy vấn tạo một dataset. Giữ run_id trong phần kiểm tra để tránh ghép số của hai lần publish. Không upload file.
+**Trạng thái ngày 23/12/2026** Đã triển khai dashboard Superset sáu tab và 14 biểu đồ, đọc trực tiếp bốn dataset Gold. Dashboard giữ trạng thái Draft vì Gold chưa có bản công bố. Dashboard Silver riêng đã hiển thị dữ liệu thật. Xem [bằng chứng triển khai](SUPERSET_20261223.md). Dùng kết nối Spark Thrift của TV1. Chạy [kiểm tra ANA13](../../dashboard/ana13_smoke.sql) trước khi tạo bốn virtual dataset từ [các truy vấn ANA14](../../dashboard/ana14_business.sql). Mỗi truy vấn tạo một dataset. Giữ run_id trong phần kiểm tra để tránh ghép số của hai lần publish. Không upload file.
 
 | Tab | Dataset | Chart và bộ lọc |
 |---|---|---|

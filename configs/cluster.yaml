@@ -20,4 +20,4 @@ spark:
   event_log_dir: 'hdfs://cf-master:9000/spark-logs'
   event_log_enabled: true
 kafka: {bootstrap_servers: 'cf-master:9092', topic: clickflow.customer_events, partitions: 3, max_offsets_per_trigger: 10000}
-endpoints: {hdfs_ui: 'http://cf-master:9870', yarn_ui: 'http://cf-master:8088', history_ui: 'http://cf-master:18080', thrift: 'cf-master:10000', airflow: 'http://cf-master:8080', superset: 'http://cf-master:8089', postgres: 'cf-master:5432'}
+endpoints: {hdfs_ui: 'http://cf-master:9870', yarn_ui: 'http://cf-master:8088', history_ui: 'http://cf-master:18080', thrift: 'cf-master:10000', airflow: 'http://cf-master:8080', superset: 'http://cf-master:8090', postgres: 'cf-master:5432'}
