@@ -149,6 +149,22 @@ def verify(s, tmp, *, full=False, incremental=False):
     insert(frame([dict(rows[4],event_id=late["event_id"],event_type="purchase",
                        event_time=late["ts"].isoformat(),batch_id="late_test")]),"fact_events")
     changed = run("late_test","late",True)
+    if incremental:
+        # Simulate a coordinator interruption after staging but before publication.
+        # Never execute these pointer writes against a persistent/shared catalog.
+        if (not s.sparkContext.master.startswith("local[") or
+                s.conf.get("spark.sql.catalogImplementation") != "in-memory" or
+                Path(s.sql("DESCRIBE DETAIL gold.publish_state").first().location
+                     .removeprefix("file:")).resolve() != (tmp/"tables/gold/publish_state").resolve()):
+            raise RuntimeError("T10 requires an isolated local fixture")
+
+        def visible_snapshot(expected, label):
+            for table in gold:
+                view = table.replace("gold.", "gold.v_")
+                rows = s.table(view).orderBy(*spec[table]["key"]).collect()
+                check([r.asDict() for r in rows] == expected[table], f"T10 {label} {view}")
+
+        visible_snapshot(initial, "staged run hidden before retry")
     check(run("late_test","retry",True)==changed,f"Retry identical across all {len(gold)+3} tables, all columns")
     if incremental:
         for name in (SESSIONS, PAIRS):
@@ -182,6 +198,15 @@ def verify(s, tmp, *, full=False, incremental=False):
         expected = [x for x in changed[name] if x["session_key"]==next(
             a["session_key"] for a in changed[SESSIONS] if a["user_key"]=="multi_category:2")]
         check([x.asDict() for x in df.collect()]==expected, name+" S2 affected history equals full rebuild")
+    if incremental:
+        # Stand in for TV2 only inside the disposable Delta test database.
+        s.sql("""UPDATE gold.publish_state SET run_id='late_test', published_at=current_timestamp()
+                 WHERE stream_name='business'""")
+        visible_snapshot(changed, "all six views after pointer switch")
+        checks = (ROOT / "dashboard/ana13_smoke.sql").read_text().split(";")
+        status = s.sql(checks[2]).collect()
+        check(len(status) == 6 and all(r.result == "OK" for r in status),
+              "T10 BI smoke after retry")
     print("PASS Delta integration complete")
 if __name__=="__main__":
     import argparse
