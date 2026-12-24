@@ -1,4 +1,9 @@
 # CHANGELOG
+## 24/12/2026 — TV4 smoke test mẫu nhỏ T=5
+- Thêm `machine_learning/jobs/smoke_one_session.py`: chọn tối đa 10 phiên ngày 01/10 từ snapshot sessions v2, đọc đầy đủ tối đa 1000 event từ events v10, đối chiếu progress v2 trước khi tạo feature. Chỉ tính T=5, in một dòng và 5 tương tác đầu, không ghi Gold.
+- `prefix.build_prefixes` nhận tùy chọn observation_windows; mặc định T=2..8 giữ nguyên. Mẫu ngày đầu chỉ kiểm tra popularity bằng 0, chưa kiểm tra lịch sử khác 0 hoặc chứng minh correctness toàn bộ tập dữ liệu.
+- Thêm fixture `test_smoke_one_session.py` với oracle 5 view rồi purchase và kiểm tra giới hạn mẫu. Lần chạy local bị chặn tại Spark gateway bởi `SocketException: Operation not permitted`, chưa thực thi test body; chưa chạy cluster.
+
 ## 23/12/2026 — TV4 chặn train khi thiếu split đánh giá
 - ML13 kiểm tra train, validation và test đều có label 0 và 1 trước khi fit, lưu artifact hoặc đăng ký model; log số hàng theo lớp khi đủ. Không thay split, feature hay policy.
 - Fixture Spark local `test_epp_train_readiness.py`: 2/2 PASS, gồm thiếu validation không fit/lưu/đăng ký. Chưa kiểm thử trên YARN, dữ liệu thật hoặc Delta; điều kiện đủ hai lớp không thay thế kiểm tra leakage và độ đại diện mẫu.

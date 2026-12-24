@@ -56,17 +56,24 @@ def build_prefixes(
     events: DataFrame,
     sessions: DataFrame,
     event_sessions: DataFrame,
+    observation_windows: tuple[int, ...] = OBSERVATION_WINDOWS,
 ) -> tuple[DataFrame, DataFrame, DataFrame]:
-    """Trả (prefix_events, observations, audit), chỉ Cosmetics, T=2..8.
+    """Trả (prefix_events, observations, audit), mặc định Cosmetics T=2..8.
+
+    observation_windows=(5,) chỉ dựng observation T=5 ngay từ đầu.
 
     sessions nhận đầu ra assign_session_split; mapping phải chứa đủ event của
     các phiên cần tính. Prefix chỉ giữ split hợp lệ như notebook huấn luyện.
     Không gán label, không ghi Delta, không dùng event_id làm thứ tự hành vi.
     Audit gồm cả phiên split=NULL hoặc thiếu tương tác, mỗi phiên × T một dòng.
     """
+    if (not observation_windows or len(set(observation_windows)) != len(observation_windows)
+            or any(type(t) is not int or t not in OBSERVATION_WINDOWS
+                   for t in observation_windows)):
+        raise ValueError("observation_windows phải chứa các T duy nhất trong 2..8")
     mapped, target_sessions = _prepare_inputs(events, sessions, event_sessions)
     windows = events.sparkSession.createDataFrame(
-        [(t,) for t in OBSERVATION_WINDOWS], "observation_interaction_count int")
+        [(t,) for t in observation_windows], "observation_interaction_count int")
 
     # Đếm theo timestamp: không cần chọn thứ tự giả trong nhóm đồng thời.
     counts = (mapped.filter(F.col("event_type").isin(*INTERACTION_TYPES))
