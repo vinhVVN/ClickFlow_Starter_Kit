@@ -1,5 +1,6 @@
 """ML13/ML14 train, evaluate và score đúng pipeline EPP v4."""
 
+from datetime import datetime, timezone
 from time import perf_counter
 
 from pyspark.ml import Pipeline
@@ -7,9 +8,32 @@ from pyspark.ml.classification import RandomForestClassifier
 from pyspark.ml.evaluation import BinaryClassificationEvaluator
 from pyspark.ml.feature import VectorAssembler
 from pyspark.ml.functions import vector_to_array
-from pyspark.sql import DataFrame, functions as F
+from pyspark.sql import DataFrame, SparkSession, functions as F
+from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType, TimestampType
 
 from machine_learning.config import FEATURE_COLUMNS, OBSERVATION_WINDOWS, RANDOM_SEED, SOURCE_ID
+
+
+EVALUATION_COLUMNS = (
+    "model_version", "split", "eligible_count", "positive_count",
+    "threshold", "precision", "recall", "f1", "roc_auc", "pr_auc",
+    "training_seconds", "evaluated_at",
+)
+
+EVALUATION_SCHEMA = StructType([
+    StructField("model_version", StringType(), True),
+    StructField("split", StringType(), True),
+    StructField("eligible_count", LongType(), True),
+    StructField("positive_count", LongType(), True),
+    StructField("threshold", DoubleType(), True),
+    StructField("precision", DoubleType(), True),
+    StructField("recall", DoubleType(), True),
+    StructField("f1", DoubleType(), True),
+    StructField("roc_auc", DoubleType(), True),
+    StructField("pr_auc", DoubleType(), True),
+    StructField("training_seconds", DoubleType(), True),
+    StructField("evaluated_at", TimestampType(), True),
+])
 
 
 def _prepare(frame: DataFrame, include_label: bool = True) -> DataFrame:
@@ -125,3 +149,83 @@ def evaluate_epp_model(model, dataset: DataFrame, split: str, threshold: float) 
     metrics["f1"] = 2 * p * r / (p + r) if p is not None and r is not None and p + r else None
     scored.unpersist()
     return metrics
+
+
+def evaluate_constant_baseline(split_counts: dict, split: str,
+                               train_prevalence: float,
+                               threshold: float = 0.5) -> dict:
+    """Baseline constant dự đoán xác suất bằng tỷ lệ lớp dương của tập train."""
+    classes = split_counts.get(split, {})
+    negatives = int(classes.get(0, 0))
+    positives = int(classes.get(1, 0))
+    count = negatives + positives
+    prevalence = float(train_prevalence)
+    thr = float(threshold)
+    has_both = count > 0 and positives not in (0, count)
+    pr_auc = positives / count if has_both else None
+    roc_auc = 0.5 if has_both else None
+    if prevalence >= thr:
+        tp, fp, fn = positives, negatives, 0
+    else:
+        tp, fp, fn = 0, 0, positives
+    precision = tp / (tp + fp) if tp + fp else None
+    recall = tp / (tp + fn) if tp + fn else None
+    f1 = 2 * precision * recall / (precision + recall) if precision is not None and recall is not None and precision + recall else None
+    return {
+        "split": split,
+        "row_count": count,
+        "positive_count": positives,
+        "threshold": thr,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "roc_auc": roc_auc,
+        "pr_auc": pr_auc,
+    }
+
+
+def build_evaluation_record(model_version: str, metrics: dict,
+                            training_seconds: float,
+                            evaluated_at: datetime | None = None) -> dict:
+    """Chuyển dict metric sang đúng schema `gold.ml_evaluation`."""
+    if not model_version:
+        raise ValueError("model_version không được rỗng")
+    return {
+        "model_version": str(model_version),
+        "split": str(metrics["split"]),
+        "eligible_count": int(metrics["row_count"]),
+        "positive_count": int(metrics["positive_count"]),
+        "threshold": float(metrics["threshold"]),
+        "precision": None if metrics.get("precision") is None else float(metrics["precision"]),
+        "recall": None if metrics.get("recall") is None else float(metrics["recall"]),
+        "f1": None if metrics.get("f1") is None else float(metrics["f1"]),
+        "roc_auc": None if metrics.get("roc_auc") is None else float(metrics["roc_auc"]),
+        "pr_auc": None if metrics.get("pr_auc") is None else float(metrics["pr_auc"]),
+        "training_seconds": float(training_seconds),
+        "evaluated_at": evaluated_at or datetime.now(timezone.utc),
+    }
+
+
+def write_ml_evaluation(spark: SparkSession, records: list[dict],
+                        evaluation_table: str = "gold.ml_evaluation") -> None:
+    """MERGE idempotent vào `gold.ml_evaluation` theo khóa `(model_version, split)`."""
+    if not records:
+        raise ValueError("records đánh giá không được rỗng")
+    if not evaluation_table or any(ch in evaluation_table for ch in " ;'\""):
+        raise ValueError("evaluation_table không hợp lệ")
+    for record in records:
+        missing = sorted(set(EVALUATION_COLUMNS).difference(record))
+        if missing:
+            raise ValueError("evaluation record thiếu: " + ", ".join(missing))
+    rows = spark.createDataFrame(records, schema=EVALUATION_SCHEMA).select(*EVALUATION_COLUMNS)
+    if not spark.catalog.tableExists(evaluation_table):
+        rows.limit(0).write.format("delta").mode("error").saveAsTable(evaluation_table)
+    rows.createOrReplaceTempView("_epp_eval_new")
+    spark.sql(f"""
+        MERGE INTO {evaluation_table} AS target
+        USING _epp_eval_new AS source
+        ON target.model_version = source.model_version
+           AND target.split = source.split
+        WHEN MATCHED THEN UPDATE SET *
+        WHEN NOT MATCHED THEN INSERT *
+    """)

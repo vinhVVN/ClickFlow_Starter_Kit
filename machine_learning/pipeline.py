@@ -4,6 +4,7 @@ from typing import NamedTuple
 
 from pyspark.sql import DataFrame
 
+from machine_learning.config import OBSERVATION_WINDOWS
 from machine_learning.features import build_features
 from machine_learning.labels import attach_purchase_labels
 from machine_learning.popularity import build_daily_popularity
@@ -24,6 +25,7 @@ def build_epp_dataset(
     sessions: DataFrame,
     progress: DataFrame,
     event_sessions: DataFrame,
+    observation_windows: tuple[int, ...] = OBSERVATION_WINDOWS,
 ) -> EPPResult:
     """Tạo split, popularity, prefix, f14 và label theo EPP notebook v4.
 
@@ -33,7 +35,9 @@ def build_epp_dataset(
     """
     split_sessions = assign_session_split(sessions, progress)
     popularity = build_daily_popularity(events, sessions, event_sessions)
-    prefix, observations, audit = build_prefixes(events, split_sessions, event_sessions)
+    prefix, observations, audit = build_prefixes(
+        events, split_sessions, event_sessions, observation_windows=observation_windows,
+    )
     features = build_features(prefix, observations, popularity)
     labeled = attach_purchase_labels(features, events, sessions, progress, event_sessions)
     return EPPResult(features=labeled, audit=audit, popularity=popularity)

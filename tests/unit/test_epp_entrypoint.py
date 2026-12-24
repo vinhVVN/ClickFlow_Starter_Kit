@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from machine_learning.jobs.build_purchase_features import main
+from machine_learning.jobs.build_purchase_features import main, run_ml11
 
 
 class EPPEntrypointTests(unittest.TestCase):
@@ -25,6 +25,23 @@ class EPPEntrypointTests(unittest.TestCase):
             self.assertEqual(main(), 0)
             self.assertTrue(run.call_args.args[-1])
             spark.stop.assert_called_once()
+
+    def test_run_ml11_only_builds_production_observation_t(self):
+        spark = MagicMock()
+        result = MagicMock()
+        gold_features = MagicMock()
+        gold_features.limit.return_value.count.return_value = 1
+        gold_features.count.return_value = 42
+        with patch('machine_learning.jobs.build_purchase_features.run_epp_features',
+                   return_value=(result, {})) as run_features, \
+             patch('machine_learning.jobs.build_purchase_features.prepare_purchase_features',
+                   return_value=gold_features), \
+             patch('machine_learning.jobs.build_purchase_features.merge_purchase_features') as merge:
+            summary = run_ml11(spark, 'b1', observation_t=5, stable_full_snapshot=True)
+            run_features.assert_called_once_with(spark, 'b1', observation_windows=(5,))
+            merge.assert_called_once_with(gold_features, 'epp_v4_cosmetics_t05', 'gold.purchase_features')
+            self.assertEqual(summary['production_observation_t'], 5)
+            self.assertEqual(summary['feature_count'], 42)
 
 
 if __name__ == '__main__':

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from machine_learning.config import OBSERVATION_WINDOWS
 from machine_learning.pipeline import EPPResult, build_epp_dataset
 from machine_learning.session_adapter import build_event_sessions
 
@@ -17,7 +18,11 @@ from machine_learning.session_adapter import build_event_sessions
 REQUIRED_TABLES = ("silver.fact_events", "silver.fact_sessions", "silver.source_progress")
 
 
-def run_epp_features(spark, batch_id: str) -> tuple[EPPResult, dict[str, Any]]:
+def run_epp_features(
+    spark,
+    batch_id: str,
+    observation_windows: tuple[int, ...] = OBSERVATION_WINDOWS,
+) -> tuple[EPPResult, dict[str, Any]]:
     """Đọc ba bảng Silver và trả EPP result cùng audit nhỏ cho run.
 
     Hàm không ghi bảng, không tạo session và không dùng CSV. Các DataFrame
@@ -37,7 +42,10 @@ def run_epp_features(spark, batch_id: str) -> tuple[EPPResult, dict[str, Any]]:
     sessions = spark.table("silver.fact_sessions")
     progress = spark.table("silver.source_progress")
     event_sessions = build_event_sessions(events, sessions)
-    result = build_epp_dataset(events, sessions, progress, event_sessions)
+    result = build_epp_dataset(
+        events, sessions, progress, event_sessions,
+        observation_windows=observation_windows,
+    )
 
     audit_counts = {
         row["status"]: row["count"]

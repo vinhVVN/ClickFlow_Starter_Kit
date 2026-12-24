@@ -15,7 +15,9 @@ def run_ml11(spark, batch_id: str, observation_t: int = 5,
     """Chạy full snapshot đã xác minh; không dùng cho batch con."""
     if not stable_full_snapshot:
         raise RuntimeError("Cần --stable-full-snapshot sau khi cô lập writer và xác minh Silver ổn định")
-    result, summary = run_epp_features(spark, batch_id)
+    result, summary = run_epp_features(
+        spark, batch_id, observation_windows=(observation_t,),
+    )
     expected_policy = f"epp_v4_cosmetics_t{observation_t:02d}"
     if policy_version is None:
         policy_version = expected_policy
