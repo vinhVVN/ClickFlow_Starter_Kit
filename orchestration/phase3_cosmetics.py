@@ -172,16 +172,39 @@ def audit(root,mode):
     submit("audit_cosmetics.py",mode)
     put_json_immutable({"status":"PASS","scope":mode},paths(root)[3]+"/"+mode+".json")
 
+def incremental_release_through(inc):
+    """Local operator approval. Missing file or HOLD means no writes."""
+    path=ROOT/"runtime"/"etl10_release_through.txt"
+    try:
+        release=path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    if release in ("","HOLD"):
+        return None
+    if release not in {r["to"] for r in inc}:
+        raise ValueError("Invalid ETL10 release date; use HOLD or an incremental route end date")
+    return release
+
 def next_incremental(p,root):
-    if not exists(paths(root)[3]+"/historical.json"):
-        raise RuntimeError("Historical audit not complete; incremental blocked")
     inc=[r for m in p["months"] for r in m["routes"] if r["mode"]=="incremental"]
+    release=incremental_release_through(inc)
+    if release is None:
+        print("INCREMENTAL_HOLD no date approved",flush=True)
+        return
+    _,done,_,audit_dir=paths(root)
+    historical=audit_dir+"/historical.json"
+    if not exists(historical) or read_json(historical)!={"status":"PASS","scope":"historical"}:
+        raise RuntimeError("Historical audit not complete; incremental blocked")
     for r in inc:
-        if not exists(paths(root)[1]+"/"+r["id"]+".json"):
+        if not exists(done+"/"+r["id"]+".json"):
+            if r["to"]>release:
+                print("INCREMENTAL_HOLD "+json.dumps({"next_route":r["id"],"release_through":release}),flush=True)
+                return
+            print("INCREMENTAL_RELEASED "+json.dumps({"route":r["id"],"release_through":release}),flush=True)
             run_route(r,root)
             break
-    if all(exists(paths(root)[1]+"/"+r["id"]+".json") for r in inc):
-        if not exists(paths(root)[3]+"/incremental.json"):audit(root,"incremental")
+    if release==inc[-1]["to"] and all(exists(done+"/"+r["id"]+".json") for r in inc):
+        if not exists(audit_dir+"/incremental.json"):audit(root,"incremental")
         else:print("NO_NEW_INCREMENTAL_ROUTE",flush=True)
 
 def main():
@@ -199,6 +222,8 @@ def main():
             prepare_month(p,m,root)
         elif args.command=="run":
             r=next(r for m in p["months"] for r in m["routes"] if r["id"]==args.target)
+            if r["mode"]=="incremental":
+                raise RuntimeError("Incremental routes require the controlled incremental command")
             run_route(r,root)
         elif args.command=="audit":
             if args.target not in ("historical","incremental"):raise ValueError("Bad audit scope")
