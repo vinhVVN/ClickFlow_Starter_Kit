@@ -20,3 +20,4 @@ spark-warehouse/
 *.pem
 results/raw/
 .DS_Store
+.data
