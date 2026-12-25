@@ -30,7 +30,7 @@ class EPPEntrypointTests(unittest.TestCase):
         spark = MagicMock()
         result = MagicMock()
         gold_features = MagicMock()
-        gold_features.limit.return_value.count.return_value = 1
+        gold_features.persist.return_value = gold_features
         gold_features.count.return_value = 42
         with patch('machine_learning.jobs.build_purchase_features.run_epp_features',
                    return_value=(result, {})) as run_features, \
@@ -40,6 +40,7 @@ class EPPEntrypointTests(unittest.TestCase):
             summary = run_ml11(spark, 'b1', observation_t=5, stable_full_snapshot=True)
             run_features.assert_called_once_with(spark, 'b1', observation_windows=(5,))
             merge.assert_called_once_with(gold_features, 'epp_v4_cosmetics_t05', 'gold.purchase_features')
+            gold_features.unpersist.assert_called_once()
             self.assertEqual(summary['production_observation_t'], 5)
             self.assertEqual(summary['feature_count'], 42)
 

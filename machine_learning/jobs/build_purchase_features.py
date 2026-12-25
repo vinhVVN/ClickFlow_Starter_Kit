@@ -15,6 +15,7 @@ def run_ml11(spark, batch_id: str, observation_t: int = 5,
     """Chạy full snapshot đã xác minh; không dùng cho batch con."""
     if not stable_full_snapshot:
         raise RuntimeError("Cần --stable-full-snapshot sau khi cô lập writer và xác minh Silver ổn định")
+    from pyspark import StorageLevel
     result, summary = run_epp_features(
         spark, batch_id, observation_windows=(observation_t,),
     )
@@ -24,15 +25,20 @@ def run_ml11(spark, batch_id: str, observation_t: int = 5,
     if policy_version != expected_policy:
         raise ValueError("policy_version phải mã hóa đúng nguồn EPP và T")
     gold_features = prepare_purchase_features(
-        result.features, policy_version, batch_id, observation_t=observation_t)
-    if gold_features.limit(1).count() == 0:
-        raise RuntimeError("Snapshot EPP rỗng; không ghi hoặc vô hiệu hóa feature hiện hành")
-    merge_purchase_features(gold_features, policy_version, target_table)
-    summary["merged_target"] = target_table
-    summary["policy_version"] = policy_version
-    summary["production_observation_t"] = observation_t
-    summary["feature_count"] = gold_features.count()
-    return summary
+        result.features, policy_version, batch_id, observation_t=observation_t,
+    ).persist(StorageLevel.MEMORY_AND_DISK)
+    try:
+        feature_count = gold_features.count()
+        if feature_count == 0:
+            raise RuntimeError("Snapshot EPP rỗng; không ghi hoặc vô hiệu hóa feature hiện hành")
+        merge_purchase_features(gold_features, policy_version, target_table)
+        summary["merged_target"] = target_table
+        summary["policy_version"] = policy_version
+        summary["production_observation_t"] = observation_t
+        summary["feature_count"] = feature_count
+        return summary
+    finally:
+        gold_features.unpersist()
 
 
 def main() -> int:

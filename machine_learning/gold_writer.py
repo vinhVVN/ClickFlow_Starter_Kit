@@ -83,15 +83,18 @@ def merge_purchase_features(features: DataFrame, policy_version: str,
     if features.filter(~F.col("source_id").eqNullSafe(F.lit(SOURCE_ID)) | ~F.col("policy_version").eqNullSafe(F.lit(policy_version))).limit(1).count():
         raise ValueError("Snapshot chứa nguồn hoặc policy không hợp lệ")
 
-    from delta.tables import DeltaTable
-    delta = DeltaTable.forName(spark, target_table)
-    (delta.alias("target")
-          .merge(features.alias("source"), "target.feature_id = source.feature_id")
-          .whenMatchedUpdateAll()
-          .whenNotMatchedInsertAll()
-          .whenNotMatchedBySourceUpdate(
-              condition=(F.col("target.source_id") == F.lit(SOURCE_ID))
-                        & (F.col("target.policy_version") == F.lit(policy_version))
-                        & (F.col("target.is_current") == F.lit(True)),
-              set={"is_current": "false"})
-          .execute())
+    source_id_sql = SOURCE_ID.replace("'", "''")
+    policy_sql = policy_version.replace("'", "''")
+    features.createOrReplaceTempView("_epp_purchase_features_new")
+    spark.sql(f"""
+        MERGE INTO {target_table} AS target
+        USING _epp_purchase_features_new AS source
+        ON target.feature_id = source.feature_id
+        WHEN MATCHED THEN UPDATE SET *
+        WHEN NOT MATCHED THEN INSERT *
+        WHEN NOT MATCHED BY SOURCE
+             AND target.source_id = '{source_id_sql}'
+             AND target.policy_version = '{policy_sql}'
+             AND target.is_current = true
+             THEN UPDATE SET target.is_current = false
+    """)
