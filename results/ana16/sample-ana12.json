@@ -1,0 +1,43 @@
+{
+  "start": "2020-02-01",
+  "end_exclusive": "2020-02-04",
+  "app": "local-1798086261989",
+  "initial_sessions": 36196,
+  "events": 478644,
+  "staged": {
+    "gold.funnel_daily": 3,
+    "gold.funnel_by_category": 35,
+    "gold.cart_abandonment": 35,
+    "gold.product_performance": 70566,
+    "gold.customer_journey": 14,
+    "gold.hourly_behavior": 288
+  },
+  "published": false,
+  "funnel": [
+    191496,
+    18375,
+    2683
+  ],
+  "carts": 117136,
+  "abandoned": 105259,
+  "converted": 11877,
+  "sessions": 112249,
+  "pairs": 330993,
+  "products": 34047,
+  "finalized_pairs": 329430,
+  "session_audit": [
+    {
+      "source_id": "cosmetics",
+      "events": 478644,
+      "missing": 186,
+      "eligible": 478458,
+      "sessions": 112249,
+      "unique_keys": 112249,
+      "mapped": 478458,
+      "finalized": 111883,
+      "censored": 366,
+      "invalid": 0,
+      "result": "OK"
+    }
+  ]
+}
