@@ -9,6 +9,7 @@ Delta Spark SQL MERGE (ML11, ML12, ML13, ML14) + lưu/load model HDFS.
 from __future__ import annotations
 
 import json
+import socket
 from datetime import datetime, timezone
 
 from pyspark.sql import functions as F
@@ -144,8 +145,15 @@ def run_smoke_e2e(spark, batch_id: str, storage_root: str) -> dict:
     if pred_count != 12:
         raise RuntimeError(f"ML14 smoke pred count sai sau rerun: {pred_count} != 12")
 
+    executor_hosts = sorted(
+        spark.sparkContext.parallelize(range(12), 6)
+        .mapPartitions(lambda _: [socket.gethostname()])
+        .distinct()
+        .collect()
+    )
     summary = {
         "batch_id": batch_id,
+        "executor_hosts": executor_hosts,
         "features_count": feat_count,
         "registry_active": spark.table(reg_tbl).filter("status = 'ACTIVE'").count(),
         "evaluation_count": eval_count,
@@ -160,7 +168,7 @@ def run_smoke_e2e(spark, batch_id: str, storage_root: str) -> dict:
 def main() -> int:
     args = cli_args("End-to-end cluster smoke test ML11->ML12/13->ML14 in ml_smoke_tmp")
     config = load_config(args.config)
-    config["spark"]["shuffle_partitions"] = 2
+    config["spark"]["shuffle_partitions"] = 6
     spark = get_spark(config, "clickflow-ml-e2e-smoke")
     try:
         spark.sparkContext.setLogLevel("WARN")
