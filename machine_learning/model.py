@@ -3,15 +3,25 @@
 from datetime import datetime, timezone
 from time import perf_counter
 
+from pyspark import SparkContext
 from pyspark.ml import Pipeline
 from pyspark.ml.classification import RandomForestClassifier
 from pyspark.ml.evaluation import BinaryClassificationEvaluator
 from pyspark.ml.feature import VectorAssembler
-from pyspark.ml.functions import vector_to_array
-from pyspark.sql import DataFrame, SparkSession, functions as F
+from pyspark.sql import Column, DataFrame, SparkSession, functions as F
+from pyspark.sql.column import _to_java_column
 from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType, TimestampType
 
 from machine_learning.config import FEATURE_COLUMNS, OBSERVATION_WINDOWS, RANDOM_SEED, SOURCE_ID
+
+
+def vector_to_array(col, dtype: str = "float64") -> Column:
+    """Chuyển MLlib Vector sang Array bằng JVM thuần, không cần import pandas."""
+    sc = SparkContext._active_spark_context
+    assert sc is not None and sc._jvm is not None
+    return Column(
+        sc._jvm.org.apache.spark.ml.functions.vector_to_array(_to_java_column(col), dtype)
+    )
 
 
 EVALUATION_COLUMNS = (
