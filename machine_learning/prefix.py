@@ -90,8 +90,17 @@ def prefixes_from_mapped(mapped, target_sessions, purchases, observation_windows
             return frame.crossJoin(F.broadcast(windows))
 
     # Đếm theo timestamp: không cần chọn thứ tự giả trong nhóm đồng thời.
-    counts = (mapped.filter(F.col("event_type").isin(*INTERACTION_TYPES))
+    counts = (mapped.select("session_key", "event_time", "event_type")
+              .filter(F.col("event_type").isin(*INTERACTION_TYPES))
               .groupBy("session_key", "event_time").agg(F.count("*").alias("_n")))
+    # Mỗi timestamp có ít nhất một tương tác: cutoff T không thể nằm sau
+    # timestamp thứ T. Giữ nguyên _n của cả nhóm để vẫn phát hiện cutoff tie.
+    # Top-K theo timestamp giảm đầu vào Window cumulative ở phiên rất dài;
+    # không cắt event dùng cho popularity, kiểm tra coverage hoặc label.
+    counts = (counts.withColumn("_timestamp_rank", F.row_number().over(
+        Window.partitionBy("session_key").orderBy("event_time")))
+        .filter(F.col("_timestamp_rank") <= max(observation_windows))
+        .drop("_timestamp_rank"))
     cumulative = Window.partitionBy("session_key").orderBy("event_time").rowsBetween(
         Window.unboundedPreceding, Window.currentRow)
     counts = counts.withColumn("_after", F.sum("_n").over(cumulative))

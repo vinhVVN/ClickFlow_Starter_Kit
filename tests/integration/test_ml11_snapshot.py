@@ -12,7 +12,7 @@ from machine_learning.gold_writer import prepare_purchase_features
 from machine_learning.ml11_snapshot import ml11_snapshot
 
 
-def fixture(spark):
+def fixture(spark, long_tail=0):
     t = datetime(2019, 10, 10, 9, tzinfo=timezone.utc)
     events, sessions = [], []
     # Cả hai view không có session, view thiếu product vẫn vào mẫu số.
@@ -29,6 +29,12 @@ def fixture(spark):
             rows.append((4, "view", 103))
         if name in ("buyer", "early"):
             rows.append((4 if name == "early" else 5, "purchase", 102))
+        if name == "buyer":
+            # Nhiều timestamp tương lai không được làm đổi f14 tại T=5.
+            rows.extend((6 + i / 1000, "view", 999) for i in range(long_tail))
+        if name == "tie":
+            # Không được cắt mất các event đồng thời khi tối ưu top-K timestamp.
+            rows.extend((4, "cart", 999) for _ in range(long_tail))
         end = t + timedelta(minutes=rows[-1][0])
         sessions.append((key, "cosmetics", t, end, True, name == "censored",
                          len(rows) + int(name == "incomplete")))
@@ -48,6 +54,12 @@ def fixture(spark):
 
 class ML11SnapshotTests(unittest.TestCase):
     def test_snapshot(self):
+        self.check_snapshot()
+
+    def test_long_session_and_large_cutoff_tie_preserve_f14(self):
+        self.check_snapshot(long_tail=2000)
+
+    def check_snapshot(self, long_tail=0):
         spark = SparkSession.getActiveSession()
         if spark is None:
             spark = (SparkSession.builder.master("local[2]").appName("ml11-fixture")
@@ -58,7 +70,7 @@ class ML11SnapshotTests(unittest.TestCase):
         self.assertEqual(spark.version, "3.5.7")
         sc = spark.sparkContext
         before = sc._jsc.getPersistentRDDs().size()
-        with ml11_snapshot(*fixture(spark), 5) as (features, stats):
+        with ml11_snapshot(*fixture(spark, long_tail), 5) as (features, stats):
             self.assertEqual(stats["audit_by_status"], {
                 "eligible": 3, "purchase_at_or_before_cutoff": 1, "interaction_tie_at_cutoff": 1,
                 "insufficient_interactions": 1, "no_valid_split": 1,
@@ -66,6 +78,9 @@ class ML11SnapshotTests(unittest.TestCase):
             self.assertEqual(stats["event_count"] - stats["mapped_event_count"], 2)
             self.assertEqual(stats["audit_count"], 7)
             self.assertEqual(stats["feature_count"], 3)
+            self.assertEqual(stats["session_size_stats"]["max_session_events"], 6 + long_tail)
+            self.assertFalse(features.storageLevel.useMemory)
+            self.assertTrue(features.storageLevel.useDisk)
             gold = prepare_purchase_features(features, "epp_v4_cosmetics_t05", "fixture", 5)
             rows = gold.collect()  # Chỉ thu ba dòng của fixture.
             self.assertEqual(len(rows), 3)

@@ -8,7 +8,7 @@ import re
 
 from machine_learning.gold_writer import merge_purchase_features, prepare_purchase_features
 from machine_learning.jobs.run_features import load_silver
-from machine_learning.ml11_snapshot import ml11_snapshot
+from machine_learning.ml11_snapshot import ml11_snapshot, ml11_stage
 
 
 def run_ml11(spark, batch_id: str, observation_t: int = 5,
@@ -27,19 +27,22 @@ def run_ml11(spark, batch_id: str, observation_t: int = 5,
     events, sessions, progress = load_silver(spark, batch_id)
     with ExitStack() as cleanup:
         with ml11_snapshot(events, sessions, progress, observation_t) as (features, summary):
-            gold_features = prepare_purchase_features(
-                features, policy_version, batch_id, observation_t=observation_t,
-            ).persist(StorageLevel.MEMORY_AND_DISK)
-            cleanup.callback(gold_features.unpersist, blocking=True)
-            feature_count = gold_features.count()
-            if feature_count == 0:
-                raise RuntimeError("Snapshot EPP rỗng; không ghi hoặc vô hiệu hóa feature hiện hành")
-            if feature_count != summary["feature_count"]:
-                raise RuntimeError("Số dòng Gold không khớp feature đã kiểm tra")
+            with ml11_stage("gold_prepare") as metrics:
+                gold_features = prepare_purchase_features(
+                    features, policy_version, batch_id, observation_t=observation_t,
+                ).persist(StorageLevel.DISK_ONLY)
+                cleanup.callback(gold_features.unpersist, blocking=True)
+                feature_count = gold_features.count()
+                if feature_count == 0:
+                    raise RuntimeError("Snapshot EPP rỗng; không ghi hoặc vô hiệu hóa feature hiện hành")
+                if feature_count != summary["feature_count"]:
+                    raise RuntimeError("Số dòng Gold không khớp feature đã kiểm tra")
+                metrics["rows"] = feature_count
             summary["batch_id"] = batch_id
             print("EPP_ML11_FEATURE_BUILD " + json.dumps(summary, sort_keys=True), flush=True)
-        print("ML11_STAGE merge", flush=True)
-        merge_purchase_features(gold_features, policy_version, target_table)
+        with ml11_stage("merge") as metrics:
+            merge_purchase_features(gold_features, policy_version, target_table)
+            metrics["rows"] = feature_count
         summary.update(merged_target=target_table, policy_version=policy_version,
                        production_observation_t=observation_t)
         print("EPP_ML11_MERGED " + json.dumps(summary, sort_keys=True), flush=True)

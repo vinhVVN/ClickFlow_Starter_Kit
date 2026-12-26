@@ -52,6 +52,7 @@ class EPPEntrypointTests(unittest.TestCase):
         self.snapshot.assert_called_once_with(*self.silver, 5)
         self.prepare.assert_called_once_with(self.features, 'epp_v4_cosmetics_t05', 'b1', observation_t=5)
         self.merge.assert_called_once_with(self.gold, 'epp_v4_cosmetics_t05', 'gold.purchase_features')
+        self.gold.persist.assert_called_once_with(StorageLevel.DISK_ONLY)
         self.gold.unpersist.assert_called_once_with(blocking=True)
         self.assertEqual(summary['production_observation_t'], 5)
         self.assertEqual(summary['feature_count'], 42)
@@ -77,6 +78,8 @@ class EPPEntrypointTests(unittest.TestCase):
             with self.subTest(rows=n), ExitStack() as stack:
                 source = "machine_learning.ml11_snapshot."
                 split, f14, labeled = [MagicMock(is_cached=False) for _ in range(3)]
+                split.count.return_value = 7
+                f14.count.return_value = 2
                 labeled.count.return_value = n
                 stack.enter_context(patch(source + 'assign_session_split', return_value=split))
                 stack.enter_context(patch(source + '_prepare_prefix', return_value=(
@@ -100,7 +103,7 @@ class EPPEntrypointTests(unittest.TestCase):
                 self.assertIs(_cache(stack, owned), owned)
                 self.assertIs(_cache(stack, external), external)
                 raise ValueError("fixture")
-        owned.persist.assert_called_once_with(StorageLevel.MEMORY_AND_DISK)
+        owned.persist.assert_called_once_with(StorageLevel.DISK_ONLY)
         owned.unpersist.assert_called_once_with(blocking=True)
         external.persist.assert_not_called()
         external.unpersist.assert_not_called()
