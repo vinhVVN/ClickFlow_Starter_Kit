@@ -8,13 +8,13 @@ import os
 import subprocess
 import sys
 
-from orchestration.discover_batch import ROOT, load_context, same_route
+from orchestration.discover_batch import ROOT, CHOICES, REPLAY, load_context, same_route
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("step", choices=("discover", "ingest", "business", "ml"))
-    parser.add_argument("--day", required=True, choices=("HOLD", "2020-02-26", "2020-02-27"))
+    parser.add_argument("step", choices=("discover", "ingest", "produce", "consume", "replay_silver", "business", "ml"))
+    parser.add_argument("--day", required=True, choices=CHOICES)
     args = parser.parse_args()
     if args.step == "discover":
         context = load_context(args.day)
@@ -29,8 +29,15 @@ def main():
     with (ROOT / "runtime" / "phase3_writer.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         actual = same_route(expected, load_context(args.day))
+        if args.step in ("produce", "consume", "replay_silver"):
+            from orchestration.replay_route import run_replay
+            run_replay(args.step, expected, actual)
+            return
         if args.step == "ingest":
-            if not actual["bronze_silver_done"]:
+            if args.day == REPLAY:
+                raise RuntimeError("Replay must pass Kafka producer and consumer")
+            # Day 27 may already be committed but its incremental audit interrupted.
+            if not actual["bronze_silver_done"] or args.day == "2020-02-27":
                 from orchestration import phase3_cosmetics as phase3
                 # Existing release-gated entrypoint, exactly one route per call.
                 phase3.next_incremental(phase3.plan(), phase3.root_uri())

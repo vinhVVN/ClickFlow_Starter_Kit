@@ -18,6 +18,19 @@ from machine_learning.session_adapter import build_event_sessions
 REQUIRED_TABLES = ("silver.fact_events", "silver.fact_sessions", "silver.source_progress")
 
 
+def load_silver(spark, batch_id):
+    if not batch_id or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for ch in batch_id):
+        raise ValueError("batch_id phải chỉ gồm A-Z, a-z, 0-9, '_' hoặc '-'")
+    if spark.conf.get("spark.sql.session.timeZone") != "UTC":
+        raise ValueError("Spark session ML11 phải dùng timezone UTC")
+
+    missing = [name for name in REQUIRED_TABLES if not spark.catalog.tableExists(name)]
+    if missing:
+        raise RuntimeError("Thiếu bảng Silver: " + ", ".join(missing))
+
+    return tuple(spark.table(name) for name in REQUIRED_TABLES)
+
+
 def run_epp_features(
     spark,
     batch_id: str,
@@ -29,18 +42,7 @@ def run_epp_features(
     trong `EPPResult` vẫn lazy; audit được action hóa để job không báo thành
     công chỉ vì mới dựng execution plan.
     """
-    if not batch_id or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for ch in batch_id):
-        raise ValueError("batch_id phải chỉ gồm A-Z, a-z, 0-9, '_' hoặc '-'")
-    if spark.conf.get("spark.sql.session.timeZone") != "UTC":
-        raise ValueError("Spark session ML11 phải dùng timezone UTC")
-
-    missing = [name for name in REQUIRED_TABLES if not spark.catalog.tableExists(name)]
-    if missing:
-        raise RuntimeError("Thiếu bảng Silver: " + ", ".join(missing))
-
-    events = spark.table("silver.fact_events")
-    sessions = spark.table("silver.fact_sessions")
-    progress = spark.table("silver.source_progress")
+    events, sessions, progress = load_silver(spark, batch_id)
     event_sessions = build_event_sessions(events, sessions)
     result = build_epp_dataset(
         events, sessions, progress, event_sessions,
@@ -57,7 +59,7 @@ def run_epp_features(
         "session_count": sessions.count(),
         "mapped_event_count": event_sessions.count(),
         "feature_count": result.features.count(),
-        "audit_count": result.audit.count(),
+        "audit_count": sum(audit_counts.values()),
         "audit_by_status": audit_counts,
         "popularity_count": result.popularity.count(),
     }

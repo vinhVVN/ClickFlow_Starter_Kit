@@ -7,7 +7,8 @@ import subprocess
 
 from airflow import DAG
 from airflow.models.param import Param
-from airflow.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.operators.python import PythonOperator, ShortCircuitOperator, BranchPythonOperator
+from airflow.utils.trigger_rule import TriggerRule
 
 ROOT = Path(os.environ.get("CF_PROJECT_ROOT", "/home/clickflow/ClickFlow_Starter_Kit"))
 POOL = "clickflow_writer"
@@ -53,6 +54,13 @@ def run_step(step, **ctx):
     _invoke(step, ctx["params"]["day"], route)
 
 
+def choose_route(**ctx):
+    route = ctx["ti"].xcom_pull(task_ids="discover_approved_day", key="route")
+    if not route or route["day"] != ctx["params"]["day"]:
+        raise RuntimeError("Missing matching route")
+    return "kafka_producer" if route["day"] == "REPLAY" else "bronze_to_silver"
+
+
 def ml_enabled(**ctx):
     if not ctx["params"]["run_ml"]:
         print("ETL12B_ML_NOT_REQUESTED: business only, not full end-to-end PASS")
@@ -67,7 +75,7 @@ with DAG(
     is_paused_upon_creation=True,
     default_args={"retries": 0},
     params={
-        "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27"]),
+        "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27", "REPLAY"]),
         "exclusive_window": Param(False, type="boolean"),
         "run_ml": Param(False, type="boolean"),
     },
@@ -76,9 +84,20 @@ with DAG(
     start = ShortCircuitOperator(task_id="discover_approved_day", python_callable=discover, pool=POOL)
     ingest = PythonOperator(task_id="bronze_to_silver", python_callable=run_step,
                             op_kwargs={"step": "ingest"}, pool=POOL, do_xcom_push=False)
+    branch = BranchPythonOperator(task_id="choose_ingestion", python_callable=choose_route, pool=POOL)
+    producer = PythonOperator(task_id="kafka_producer", python_callable=run_step,
+                              op_kwargs={"step": "produce"}, pool=POOL, do_xcom_push=False)
+    consumer = PythonOperator(task_id="kafka_to_bronze", python_callable=run_step,
+                              op_kwargs={"step": "consume"}, pool=POOL, do_xcom_push=False)
+    replay_silver = PythonOperator(task_id="replay_bronze_to_silver", python_callable=run_step,
+                                   op_kwargs={"step": "replay_silver"}, pool=POOL, do_xcom_push=False)
     business = PythonOperator(task_id="session_gold_validate_publish", python_callable=run_step,
-                              op_kwargs={"step": "business"}, pool=POOL, do_xcom_push=False)
+                              op_kwargs={"step": "business"}, pool=POOL, do_xcom_push=False,
+                              trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
     ml_gate = ShortCircuitOperator(task_id="ml_authorized", python_callable=ml_enabled, pool=POOL)
     ml = PythonOperator(task_id="features_and_active_model_prediction", python_callable=run_step,
                         op_kwargs={"step": "ml"}, pool=POOL, do_xcom_push=False)
-    start >> ingest >> business >> ml_gate >> ml
+    start >> branch
+    branch >> ingest >> business
+    branch >> producer >> consumer >> replay_silver >> business
+    business >> ml_gate >> ml
