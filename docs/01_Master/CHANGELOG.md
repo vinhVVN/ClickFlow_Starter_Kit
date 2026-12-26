@@ -1,4 +1,10 @@
 # CHANGELOG
+## 26/12/2026 — TV4 tối ưu ML11 trên YARN
+- ML11 dùng chung mapping Silver, split và kết quả tổng hợp theo phiên. Dwell dùng timestamp lớn hơn gần nhất trong prefix. View, cart và remove được tổng hợp cùng lượt. Giữ T=5, f14, chính sách nhãn, feature_id và MERGE toàn snapshot.
+- Giới hạn thời gian lưu cache theo từng bước, kiểm tra số phiên audit, độ dài prefix và số dòng trước ghi. Theo dõi ML11_STAGE, EPP_ML11_FEATURE_BUILD trước ghi và EPP_ML11_MERGED sau khi MERGE trả về. Cache không khôi phục được giữa các application.
+- Kiểm tra trên bản vá áp vào 2ce3f11 bằng git apply, compileall và `python -m unittest discover -s tests/unit -p 'test_epp*.py' -v` đạt 12/12. Fixture Spark 3.5.7 local bị chặn mở socket Py4J. Chưa chạy YARN, Delta hoặc đo mức giảm shuffle thực tế.
+- Trên VM, chạy `PYTHONPATH="$PWD" python3 -m unittest discover -s tests/integration -p test_ml11_snapshot.py -v` trước, sau đó `PYTHONPATH="$PWD" bash scripts/submit.sh cluster tests/integration/test_ml11_snapshot.py --batch-id ml11_fixture_t05`. Kỳ vọng ML11_FIXTURE_PASS với 7 phiên, 3 dòng feature, không ghi Gold. Chạy full riêng khi đã xác nhận snapshot ổn định, không có writer đồng thời và đủ dung lượng.
+
 ## 24/12/2026 — TV4 smoke test mẫu nhỏ T=5
 - Thêm `machine_learning/jobs/smoke_one_session.py`: chọn tối đa 10 phiên ngày 01/10 từ snapshot sessions v2, đọc đầy đủ tối đa 1000 event từ events v10, đối chiếu progress v2 trước khi tạo feature. Chỉ tính T=5, in một dòng và 5 tương tác đầu, không ghi Gold.
 - `prefix.build_prefixes` nhận tùy chọn observation_windows; mặc định T=2..8 giữ nguyên. Mẫu ngày đầu chỉ kiểm tra popularity bằng 0, chưa kiểm tra lịch sử khác 0 hoặc chứng minh correctness toàn bộ tập dữ liệu.

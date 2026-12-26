@@ -132,24 +132,24 @@ def build_features(
     """
     prefix, obs = _prepare_inputs(prefix_events, observations, popularity)
     # Trừ microsecond dạng integer trước khi chia để giữ độ chính xác thời gian.
-    views = prefix.filter(F.col("event_type") == "view").withColumn(
-        "_epp_dwell", (F.unix_micros("next_observed_event_time")
-                       - F.unix_micros("event_time")) / F.lit(60_000_000.0))
-    behavior = views.groupBy(*GRAIN).agg(
-        F.count("*").alias("view_count"),
-        F.countDistinct("product_id").alias("unique_viewed_product_count"),
-        F.max("popularity").alias("max_product_popularity"),
-        F.min("popularity").alias("min_product_popularity"),
-        F.avg("_epp_dwell").alias("mean_observed_view_dwell_minutes"),
-        F.countDistinct("category_id").alias("unique_viewed_category_count"),
-    )
-    carts = prefix.groupBy(*GRAIN).agg(
-        F.sum(F.when(F.col("event_type") == "cart", 1).otherwise(0)).alias("cart_event_count"),
-        F.sum(F.when(F.col("event_type") == "remove_from_cart", 1).otherwise(0)).alias("remove_from_cart_event_count"),
+    # Prefix đã kiểm tra độ dài đúng T (tối đa 8). Gom cả ba loại hành vi
+    # trong một aggregate, tránh Expand cho hai COUNT DISTINCT và join lại carts.
+    view = F.col("event_type") == "view"
+    dwell = (F.unix_micros("next_observed_event_time")
+             - F.unix_micros("event_time")) / F.lit(60_000_000.0)
+    behavior = prefix.groupBy(*GRAIN).agg(
+        F.count(F.when(view, 1)).alias("view_count"),
+        F.size(F.collect_set(F.when(view, F.col("product_id")))).alias("unique_viewed_product_count"),
+        F.max(F.when(view, F.col("popularity"))).alias("max_product_popularity"),
+        F.min(F.when(view, F.col("popularity"))).alias("min_product_popularity"),
+        F.avg(F.when(view, dwell)).alias("mean_observed_view_dwell_minutes"),
+        F.size(F.collect_set(F.when(view, F.col("category_id")))).alias("unique_viewed_category_count"),
+        F.count(F.when(F.col("event_type") == "cart", 1)).alias("cart_event_count"),
+        F.count(F.when(F.col("event_type") == "remove_from_cart", 1)).alias("remove_from_cart_event_count"),
     )
     count_columns = ["view_count", "unique_viewed_product_count", "unique_viewed_category_count",
                      "cart_event_count", "remove_from_cart_event_count"]
-    result = (obs.join(behavior, GRAIN, "left").join(carts, GRAIN, "left")
+    result = (obs.join(behavior, GRAIN, "left")
               .fillna(0, subset=count_columns)
               .withColumn("observed_duration_minutes", (F.unix_micros("observation_time")
                            - F.unix_micros("session_start")) / F.lit(60_000_000.0))

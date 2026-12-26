@@ -1,11 +1,14 @@
 """ML11 production entrypoint: Silver -> EPP v4 -> một T cố định -> Gold."""
 
 import argparse
+from contextlib import ExitStack
+import json
 import os
 import re
 
 from machine_learning.gold_writer import merge_purchase_features, prepare_purchase_features
-from machine_learning.jobs.run_features import run_epp_features
+from machine_learning.jobs.run_features import load_silver
+from machine_learning.ml11_snapshot import ml11_snapshot
 
 
 def run_ml11(spark, batch_id: str, observation_t: int = 5,
@@ -16,29 +19,31 @@ def run_ml11(spark, batch_id: str, observation_t: int = 5,
     if not stable_full_snapshot:
         raise RuntimeError("Cần --stable-full-snapshot sau khi cô lập writer và xác minh Silver ổn định")
     from pyspark import StorageLevel
-    result, summary = run_epp_features(
-        spark, batch_id, observation_windows=(observation_t,),
-    )
     expected_policy = f"epp_v4_cosmetics_t{observation_t:02d}"
     if policy_version is None:
         policy_version = expected_policy
     if policy_version != expected_policy:
         raise ValueError("policy_version phải mã hóa đúng nguồn EPP và T")
-    gold_features = prepare_purchase_features(
-        result.features, policy_version, batch_id, observation_t=observation_t,
-    ).persist(StorageLevel.MEMORY_AND_DISK)
-    try:
-        feature_count = gold_features.count()
-        if feature_count == 0:
-            raise RuntimeError("Snapshot EPP rỗng; không ghi hoặc vô hiệu hóa feature hiện hành")
+    events, sessions, progress = load_silver(spark, batch_id)
+    with ExitStack() as cleanup:
+        with ml11_snapshot(events, sessions, progress, observation_t) as (features, summary):
+            gold_features = prepare_purchase_features(
+                features, policy_version, batch_id, observation_t=observation_t,
+            ).persist(StorageLevel.MEMORY_AND_DISK)
+            cleanup.callback(gold_features.unpersist, blocking=True)
+            feature_count = gold_features.count()
+            if feature_count == 0:
+                raise RuntimeError("Snapshot EPP rỗng; không ghi hoặc vô hiệu hóa feature hiện hành")
+            if feature_count != summary["feature_count"]:
+                raise RuntimeError("Số dòng Gold không khớp feature đã kiểm tra")
+            summary["batch_id"] = batch_id
+            print("EPP_ML11_FEATURE_BUILD " + json.dumps(summary, sort_keys=True), flush=True)
+        print("ML11_STAGE merge", flush=True)
         merge_purchase_features(gold_features, policy_version, target_table)
-        summary["merged_target"] = target_table
-        summary["policy_version"] = policy_version
-        summary["production_observation_t"] = observation_t
-        summary["feature_count"] = feature_count
+        summary.update(merged_target=target_table, policy_version=policy_version,
+                       production_observation_t=observation_t)
+        print("EPP_ML11_MERGED " + json.dumps(summary, sort_keys=True), flush=True)
         return summary
-    finally:
-        gold_features.unpersist()
 
 
 def main() -> int:

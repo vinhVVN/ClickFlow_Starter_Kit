@@ -24,12 +24,7 @@ def attach_purchase_labels(
     """
     if events.sparkSession.conf.get("spark.sql.session.timeZone") != TIMEZONE:
         raise ValueError("Spark session phải dùng timezone UTC")
-    _schema(features, "features", {
-        "session_key": StringType, "source_id": StringType, "session_start": TimestampType,
-        "observation_time": TimestampType, "observation_interaction_count": (IntegerType, LongType),
-        "split": StringType, **{name: DoubleType for name in FEATURE_COLUMNS},
-    })
-    _unique(features, ["session_key", "observation_interaction_count"], "features")
+    validate_label_inputs(features, sessions)
     _validate(events, "events", {
         "event_id": StringType, "source_id": StringType,
         "event_time": TimestampType, "event_type": StringType,
@@ -37,28 +32,11 @@ def attach_purchase_labels(
     _validate(event_sessions, "event_sessions", {
         "event_id": StringType, "session_key": StringType,
     }, ["event_id", "session_key"], "event_id")
-    _schema(sessions, "sessions", {"event_count": LongType})
-    _reject(sessions, F.col("event_count").isNull() | (F.col("event_count") <= 0),
-            "sessions: event_count phải là số nguyên dương")
-    _reject(features, F.col("source_id").isNull() | (F.col("source_id") != SOURCE_ID)
-            | F.col("session_start").isNull() | F.col("observation_time").isNull()
-            | (F.col("observation_time") < F.col("session_start"))
-            | ~F.col("observation_interaction_count").isin(*OBSERVATION_WINDOWS),
-            "features: nguồn, thời gian hoặc T không hợp lệ")
     _reject(events, F.col("event_time").isNull() | F.col("event_type").isNull(),
             "events: thiếu event_time/event_type")
-    if any(column.startswith("_label_") for column in features.columns):
-        raise ValueError("features chứa tên cột tạm _label_")
-    base = features.drop("label", "label_exclusion_reason")
-
     # Dùng lại cùng quy tắc coverage/finalization/split với pipeline feature.
     checked = assign_session_split(sessions, progress)
-    state = checked.select(
-        "session_key", F.col("source_id").alias("_label_source"),
-        F.col("session_start").alias("_label_start"), F.col("session_end").alias("_label_end"),
-        F.col("event_count").alias("_label_expected_count"),
-        F.col("split").alias("_label_split"), F.col("split_exclusion_reason").alias("_label_reason"),
-    )
+    state = _label_state(checked)
     mapped = (event_sessions.select("event_id", "session_key")
               .join(events.select("event_id", "source_id", "event_time", "event_type"), "event_id", "left")
               .join(state, "session_key", "left"))
@@ -68,13 +46,53 @@ def attach_purchase_labels(
     _reject(mapped, (F.col("event_time") < F.col("_label_start"))
             | (F.col("event_time") > F.col("_label_end")),
             "event_sessions: event nằm ngoài thời gian phiên")
-    outcomes = mapped.filter(F.col("source_id") == SOURCE_ID).groupBy("session_key", "source_id").agg(
+    return labels_from_outcomes(features, checked, session_outcomes(mapped))
+
+
+def validate_label_inputs(features, sessions):
+    _schema(features, "features", {
+        "session_key": StringType, "source_id": StringType, "session_start": TimestampType,
+        "observation_time": TimestampType, "observation_interaction_count": (IntegerType, LongType),
+        "split": StringType, **{name: DoubleType for name in FEATURE_COLUMNS},
+    })
+    _unique(features, ["session_key", "observation_interaction_count"], "features")
+    _schema(sessions, "sessions", {"event_count": LongType})
+    _reject(sessions, F.col("event_count").isNull() | (F.col("event_count") <= 0),
+            "sessions: event_count phải là số nguyên dương")
+    _reject(features, F.col("source_id").isNull() | (F.col("source_id") != SOURCE_ID)
+            | F.col("session_start").isNull() | F.col("observation_time").isNull()
+            | (F.col("observation_time") < F.col("session_start"))
+            | ~F.col("observation_interaction_count").isin(*OBSERVATION_WINDOWS),
+            "features: nguồn, thời gian hoặc T không hợp lệ")
+    if any(column.startswith("_label_") for column in features.columns):
+        raise ValueError("features chứa tên cột tạm _label_")
+
+
+def _label_state(checked):
+    return checked.select(
+        "session_key", F.col("source_id").alias("_label_source"),
+        F.col("session_start").alias("_label_start"), F.col("session_end").alias("_label_end"),
+        F.col("event_count").alias("_label_expected_count"),
+        F.col("split").alias("_label_split"), F.col("split_exclusion_reason").alias("_label_reason"),
+    )
+
+
+def session_outcomes(mapped):
+    """Chỉ dùng purchase để loại phiên đã mua và gắn nhãn sau cutoff."""
+    return mapped.filter(F.col("source_id") == SOURCE_ID).groupBy("session_key", "source_id").agg(
         F.min(F.when(F.col("event_type") == "purchase", F.col("event_time"))).alias("_label_first_purchase"),
         F.count("*").alias("_label_actual_count"),
         F.min("event_time").alias("_label_actual_start"),
         F.max("event_time").alias("_label_actual_end"),
     )
+
+
+def labels_from_outcomes(features, checked, outcomes, *, cache=None):
+    base = features.drop("label", "label_exclusion_reason")
+    state = _label_state(checked)
     joined = base.join(state, "session_key", "left").join(outcomes, ["session_key", "source_id"], "left")
+    if cache is not None:
+        joined = cache(joined)
     stale = ((F.col("source_id") != F.col("_label_source"))
              | (F.col("session_start") != F.col("_label_start"))
              | (F.col("observation_time") > F.col("_label_end")))

@@ -18,35 +18,11 @@ def build_event_sessions(events: DataFrame, sessions: DataFrame) -> DataFrame:
     được giữ ngoài mapping; không tự tạo session. Hàm chỉ nối event vào
     `fact_sessions` đã bàn giao và fail nếu khóa không tồn tại hoặc khác nguồn.
     """
-    if events.sparkSession.conf.get("spark.sql.session.timeZone") != TIMEZONE:
-        raise ValueError("Spark session phải dùng spark.sql.session.timeZone=UTC")
-    _validate(events, "fact_events", {
-        "event_id": StringType, "source_id": StringType,
-        "user_id": LongType, "user_session": StringType,
-        "session_missing": BooleanType,
-    }, ["event_id", "source_id"], "event_id")
+    derived = derive_event_keys(events)
     _validate(sessions, "fact_sessions", {
         "session_key": StringType, "source_id": StringType,
     }, ["session_key", "source_id"], "session_key")
 
-    sid = F.regexp_replace(F.col("user_session"), SESSION_TRIM_REGEX, "")
-    derived_missing = sid.isNull() | (sid == "")
-    _reject(
-        events,
-        F.col("session_missing").isNull()
-        | (F.col("session_missing") != derived_missing),
-        "fact_events: session_missing không khớp user_session sau chuẩn hóa",
-    )
-
-    # array + to_json khớp công thức TV3, không ghép chuỗi thủ công.
-    derived = (events.where(~derived_missing)
-               .select(
-                   "event_id", "source_id",
-                   F.sha2(F.to_json(F.array(
-                       F.col("source_id"),
-                       F.col("user_id").cast("string"),
-                       sid,
-                   )), 256).alias("session_key")))
     links = (derived.join(
         sessions.select(
             "session_key", F.col("source_id").alias("session_source")),
@@ -59,3 +35,28 @@ def build_event_sessions(events: DataFrame, sessions: DataFrame) -> DataFrame:
         "fact_events: session_key không tồn tại trong fact_sessions hoặc khác nguồn",
     )
     return derived.select("event_id", "session_key")
+
+
+def derive_event_keys(events: DataFrame) -> DataFrame:
+    """Giữ payload trên chính dòng Silver để ML11 không phải join ngược bằng event_id."""
+    if events.sparkSession.conf.get("spark.sql.session.timeZone") != TIMEZONE:
+        raise ValueError("Spark session phải dùng spark.sql.session.timeZone=UTC")
+    _validate(events, "fact_events", {
+        "event_id": StringType, "source_id": StringType,
+        "user_id": LongType, "user_session": StringType,
+        "session_missing": BooleanType,
+    }, ["event_id", "source_id"], "event_id")
+    sid = F.regexp_replace(F.col("user_session"), SESSION_TRIM_REGEX, "")
+    derived_missing = sid.isNull() | (sid == "")
+    _reject(
+        events,
+        F.col("session_missing").isNull()
+        | (F.col("session_missing") != derived_missing),
+        "fact_events: session_missing không khớp user_session sau chuẩn hóa",
+    )
+
+    # array + to_json khớp công thức TV3, không ghép chuỗi thủ công.
+    return events.where(~derived_missing).withColumn(
+        "session_key",
+        F.sha2(F.to_json(F.array(F.col("source_id"), F.col("user_id").cast("string"), sid)), 256),
+    )
