@@ -1,0 +1,482 @@
+diff --git a/orchestration/dags/clickflow_master_dag.py b/orchestration/dags/clickflow_master_dag.py
+index 9a787ce..f8eeb9c 100644
+--- a/orchestration/dags/clickflow_master_dag.py
++++ b/orchestration/dags/clickflow_master_dag.py
+@@ -1,6 +1,7 @@
+ """ETL12-B candidate, manual and paused. Do not deploy while other writers run."""
+ from datetime import datetime, timezone
+ import json
++import logging
+ import os
+ from pathlib import Path
+ import subprocess
+@@ -14,8 +15,9 @@ ROOT = Path(os.environ.get("CF_PROJECT_ROOT", "/home/clickflow/ClickFlow_Starter
+ POOL = "clickflow_writer"
+ 
+ 
+-def _invoke(step, day, route=None):
++def _invoke(step, day, route=None, fast_ana12=False):
+     env = os.environ.copy()
++    env["CLICKFLOW_ANA12_FAST_V2"] = "1" if step == "business" and fast_ana12 else "0"
+     if route is not None:
+         env["CLICKFLOW_ETL12B_CONTEXT"] = json.dumps(route, sort_keys=True)
+     # Existing runtime environment contains Hadoop, Spark, Python and master settings.
+@@ -26,8 +28,19 @@ def _invoke(step, day, route=None):
+                'test -n "$CLICKFLOW_DRIVER_HOST"; '
+                'exec "$CF_SPARK_PYTHON" -m orchestration.etl12b_runner "$@"',
+                "etl12b", step, "--day", day]
+-    return subprocess.run(command, cwd=ROOT, env=env, text=True, check=True,
+-                          stdout=subprocess.PIPE if step == "discover" else None)
++    if step != "business":
++        return subprocess.run(command, cwd=ROOT, env=env, text=True, check=True,
++                              stdout=subprocess.PIPE if step == "discover" else None)
++    # Stream child logs through Airflow (do not read the inherited driver pipe).
++    log = logging.getLogger(__name__)
++    with subprocess.Popen(command, cwd=ROOT, env=env, text=True, errors="replace",
++                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
++                          bufsize=1) as process:
++        for line in process.stdout:
++            log.info("%s", line.rstrip())
++        rc = process.wait()
++        if rc:
++            raise subprocess.CalledProcessError(rc, command)
+ 
+ 
+ def discover(**ctx):
+@@ -51,7 +64,10 @@ def run_step(step, **ctx):
+     route = ctx["ti"].xcom_pull(task_ids="discover_approved_day", key="route")
+     if not route or not ctx["params"]["exclusive_window"]:
+         raise RuntimeError("Missing approved route or exclusive window")
+-    _invoke(step, ctx["params"]["day"], route)
++    if step == "business" and ctx["params"].get("fast_ana12", False):
++        _invoke(step, ctx["params"]["day"], route, fast_ana12=True)
++    else:
++        _invoke(step, ctx["params"]["day"], route)
+ 
+ 
+ def choose_route(**ctx):
+@@ -78,6 +94,7 @@ with DAG(
+         "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27", "REPLAY"]),
+         "exclusive_window": Param(False, type="boolean"),
+         "run_ml": Param(False, type="boolean"),
++        "fast_ana12": Param(False, type="boolean"),
+     },
+     tags=["clickflow", "etl12b", "integration"],
+ ) as dag:
+diff --git a/orchestration/validate_publish.py b/orchestration/validate_publish.py
+index 4bd19c2..b824c4a 100644
+--- a/orchestration/validate_publish.py
++++ b/orchestration/validate_publish.py
+@@ -176,14 +176,21 @@ def business(spark, cfg, ctx, batch):
+     from pipelines.sessions.analytics_runtime import guard
+     from pipelines.gold.build_gold_analytics import run_ana12
+ 
++    fast = os.environ.get("CLICKFLOW_ANA12_FAST_V2") == "1"
++    checked_tables = set() if fast else None
+     guard(spark, batch, cfg, [EVENTS, PROGRESS, MANIFEST, POINTER,
+-                              "silver.quarantine_events", *("gold." + n for n in KEYS)])
++                              "silver.quarantine_events", *("gold." + n for n in KEYS)],
++          checked_tables=checked_tables)
+     stable = versions(spark, (EVENTS, PROGRESS, MANIFEST))
+     total = verify_route(spark, ctx, batch)
+     current = pointer(spark)
+     action = pointer_action(current, batch, ctx["previous_batches"])
+     if action == "ADVANCE":
+-        print("ETL12B_ANA12 " + json.dumps(run_ana12(spark, batch, config=cfg)), flush=True)
++        route_batches = tuple(ctx["marker"]["batches"]) if fast else None
++        print("ETL12B_ANA12_MODE " + ("FAST_V2" if fast else "LEGACY"), flush=True)
++        print("ETL12B_ANA12 " + json.dumps(run_ana12(
++            spark, batch, config=cfg, route_batches=route_batches,
++            checked_tables=checked_tables)), flush=True)
+     else:
+         print("ETL12B_ANA12_SKIP: snapshot already published", flush=True)
+ 
+diff --git a/pipelines/gold/build_gold_analytics.py b/pipelines/gold/build_gold_analytics.py
+index 2e89e34..f4dba98 100644
+--- a/pipelines/gold/build_gold_analytics.py
++++ b/pipelines/gold/build_gold_analytics.py
+@@ -92,22 +92,25 @@ def stage_business(spark, batch, *, config):
+     return _stage(spark, batch, config, full=True)
+ 
+ 
+-def run_ana12(spark, batch, *, config):
++def run_ana12(spark, batch, *, config, route_batches=None, checked_tables=None):
+     """Single-writer Silver refresh and business staging. TV2 owns publication."""
+     validate_config(config)
+-    return _stage(spark, batch, config, full=True, incremental=True)
++    return _stage(spark, batch, config, full=True, incremental=True,
++                  route_batches=route_batches, checked_tables=checked_tables)
+ 
+ 
+-def _stage(spark, batch, config, *, full, incremental=False):
++def _stage(spark, batch, config, *, full, incremental=False,
++           route_batches=None, checked_tables=None):
+     tables = (SESSIONS, PRODUCTS, PAIRS, "gold.publish_state", DAILY, CATEGORY, CART)
+     if full:
+         tables += ("silver.fact_events", PERFORMANCE, JOURNEY, HOURLY)
+-    guard(spark, batch, config, tables)
++    guard(spark, batch, config, tables, checked_tables=checked_tables)
+     require_empty(spark.table("gold.publish_state").where(
+         (C("stream_name") == "business") & (C("run_id") == batch)), "Published run is immutable")
+     if incremental:
+         from pipelines.sessions.build_sessions import build_sessions
+-        silver = build_sessions(spark, batch, config=config, incremental=True)
++        silver = build_sessions(spark, batch, config=config, incremental=True,
++                                route_batches=route_batches, checked_tables=checked_tables)
+         print("ANA12 Silver candidates", silver, flush=True)
+     else:
+         for name in (SESSIONS, PRODUCTS, PAIRS):
+@@ -141,14 +144,26 @@ def _stage(spark, batch, config, *, full, incremental=False):
+             keys[JOURNEY] = ["source_id", "from_event", "to_event"]
+             keys[HOURLY] = ["source_id", "event_date", "hour_of_day", "event_type"]
+         for name, frame in outputs.items():
++            if route_batches is not None:
++                # Only for ETL12B fast business: unpublished staging is audited
++                # by audit_gold after write; keep schema guard before any write.
++                if frame.dtypes != spark.table(name).dtypes:
++                    raise ValueError(f"Contract mismatch {name}: {frame.dtypes}")
++                continue
+             check_frame(spark, name, frame, ["run_id", *keys[name]])
+             if name in (DAILY, CATEGORY, PERFORMANCE):
+                 require_empty(frame.where("viewed_pairs < cart_after_view_pairs OR "
+                                           "cart_after_view_pairs < purchased_after_cart_pairs"), "Funnel inversion")
+         for name, frame in outputs.items():
++            from time import monotonic
++            started = monotonic()
++            if route_batches is not None:
++                print("ANA12_FAST_GOLD_START " + name, flush=True)
+             location = spark.sql(f"DESCRIBE DETAIL {name}").first().location
+             (frame.write.format("delta").mode("overwrite")
+              .option("replaceWhere", f"run_id = '{batch}'").save(location))
++            if route_batches is not None:
++                print(f"ANA12_FAST_GOLD_DONE {name} seconds={monotonic()-started:.1f}", flush=True)
+         return dict(run_id=batch, finalized_pairs=base.count(), staged=list(outputs), published=False)
+     finally:
+         for frame in reversed(cached):
+diff --git a/pipelines/sessions/analytics_runtime.py b/pipelines/sessions/analytics_runtime.py
+index 2b3931f..cbcd900 100644
+--- a/pipelines/sessions/analytics_runtime.py
++++ b/pipelines/sessions/analytics_runtime.py
+@@ -19,7 +19,7 @@ def validate_config(config):
+     raise ValueError("Expected local Spark or YARN client with HDFS")
+ 
+ 
+-def guard(spark, batch, config, tables):
++def guard(spark, batch, config, tables, *, checked_tables=None):
+     if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", batch):
+         raise ValueError("Invalid batch ID")
+     if spark.conf.get("spark.sql.session.timeZone") != "UTC":
+@@ -37,7 +37,12 @@ def guard(spark, batch, config, tables):
+         raise ValueError("YARN client deployment required")
+     root = config["storage"]["root"].rstrip("/")
+     for name in tables:
+-        detail = spark.sql("DESCRIBE DETAIL " + name).first()
+         expected = root + "/tables/" + name.replace(".", "/")
++        key = (name, expected)
++        if checked_tables is not None and key in checked_tables:
++            continue
++        detail = spark.sql("DESCRIBE DETAIL " + name).first()
+         if detail.format != "delta" or qualified(spark, detail.location) != qualified(spark, expected):
+             raise ValueError("Wrong Delta location or format: " + name)
++        if checked_tables is not None:
++            checked_tables.add(key)
+diff --git a/pipelines/sessions/build_sessions.py b/pipelines/sessions/build_sessions.py
+index b0e0350..22b91c0 100644
+--- a/pipelines/sessions/build_sessions.py
++++ b/pipelines/sessions/build_sessions.py
+@@ -7,6 +7,8 @@ from common.config_loader import cli_args, load_config
+ from common.spark_session import get_spark
+ from pipelines.sessions.reconstruct_sessions import prepare, validate, session_frame, require_empty
+ from pyspark.sql import functions as F, Window
++from pyspark import StorageLevel
++from time import monotonic
+ from pipelines.sessions.analytics_runtime import guard, validate_config
+ 
+ C = F.col
+@@ -96,11 +98,144 @@ def affected_sessions(spark, valid, sessions, batch):
+             .union(missing.select("session_key")).distinct())
+ 
+ 
+-def build_sessions(spark, batch, *, config=None, incremental=False):
++def merge_frames(spark, tables, *, incremental, fast=False):
++    # Commit sessions last so retry can detect coverage-only changes.
++    for name, df, keys in reversed(tables):
++        started = monotonic()
++        if fast:
++            print("ANA12_FAST_MERGE_START " + name, flush=True)
++        condition = ""
++        if incremental:
++            same = " AND ".join(f"t.{c} <=> s.{c}" for c in df.columns
++                                if c != "updated_batch_id")
++            condition = f" AND NOT ({same})"
++        match = " AND ".join(f"t.{k}=s.{k}" for k in keys)
++        df.createOrReplaceTempView("tv3_silver_updates")
++        try:
++            spark.sql(f"""MERGE INTO {name} t USING tv3_silver_updates s ON {match}
++                          WHEN MATCHED{condition} THEN UPDATE SET *
++                          WHEN NOT MATCHED THEN INSERT *""").collect()
++        finally:
++            spark.catalog.dropTempView("tv3_silver_updates")
++        if fast:
++            print(f"ANA12_FAST_MERGE_DONE {name} seconds={monotonic()-started:.1f}", flush=True)
++
++
++def coverage_changed_keys(old, progress):
++    """Recompute eligibility from persisted boundaries, not all historical events."""
++    bounds = progress.select("source_id", "coverage_start", "complete_through")
++    margin = F.expr("INTERVAL 30 MINUTES")
++    current = F.coalesce(
++        (C("session_start") >= C("coverage_start") + margin)
++        & (C("session_end") + margin <= C("complete_through")), F.lit(False))
++    return (old.join(F.broadcast(bounds), "source_id", "left")
++            .where(~C("is_finalized").eqNullSafe(current)
++                   | ~C("is_censored").eqNullSafe(~current))
++            .select("session_key"))
++
++
++def fast_session_keys(route_events, old, progress):
++    return (route_events.where(~C("missing")).select("session_key")
++            .union(coverage_changed_keys(old, progress)).distinct())
++
++
++def build_sessions_fast(spark, batch, route_batches):
++    """Opt-in route-scoped refresh under ETL12B's verified preceding snapshot.
++
++    All route batches plus coverage-only changes are recomputed from full histories
++    of affected keys. Sessions commit last: interrupted pair/product writes are
++    replayable. Full Gold snapshot and final audit remain the caller's responsibility.
++    """
++    import re
++    ids = tuple(route_batches)
++    if (not ids or batch not in ids or len(ids) != len(set(ids))
++            or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,120}", x) for x in ids)):
++        raise ValueError("Invalid fast ANA12 route batches")
++
++    started = monotonic()
++    cached = []
++    def cache(frame):
++        frame = frame.persist(StorageLevel.MEMORY_AND_DISK)
++        cached.append(frame)
++        return frame
++
++    # Avoid hashing unrelated columns and caching the entire wide event history.
++    fields = ("source_id", "event_type", "event_id", "batch_id", "event_date",
++              "event_time", "session_missing", "user_key", "user_id", "product_key",
++              "product_id", "user_session", "category_id", "category_code", "brand")
++    events = prepare(spark.table("silver.fact_events").select(*fields))
++    progress = spark.table("silver.source_progress")
++    old = spark.table(SESSIONS)
++    try:
++        route = cache(events.where(C("batch_id").isin(*ids)))
++        if route.where(C("batch_id") == batch).select("source_id").distinct().count() != 1:
++            raise ValueError("Expected one ready Silver source for anchor")
++        if spark.sparkContext.master == "yarn":
++            check_ready_batches(events, progress, spark.table("bronze.ingestion_manifest"))
++        validate(route, progress)
++        # Detect cross-batch duplication against all history without shuffling
++        # every unrelated event ID; the preceding audited snapshot is trusted.
++        new_ids = route.select("event_id").distinct()
++        require_empty(events.select("event_id").join(new_ids, "event_id", "left_semi")
++                      .groupBy("event_id").count().where("count > 1"),
++                      "Route event ID duplicated in history")
++        # Historical invariant is provided by the prior audited publish plus the
++        # caller's verified route. A full count/eligible reconciliation is retained.
++        total, eligible = events.agg(F.count("*"), F.count("session_key")).first()
++        affected = cache(fast_session_keys(route, old, progress))
++        product_keys = cache(route.select("product_key").distinct())
++        valid = cache(events.where(~C("missing")).join(affected, "session_key", "left_semi"))
++        sessions = cache(session_frame(valid, progress, batch))
++        dim = cache(dimension(events.join(product_keys, "product_key", "left_semi"), batch))
++        pairs = cache(session_products(valid, sessions, batch))
++        # Scoped history/recovery checks; prior publish must be a valid baseline.
++        previous = old.join(affected, "session_key", "left_semi")
++        require_empty(previous.alias("o").join(sessions.alias("n"), "session_key", "left")
++                      .where("n.event_count IS NULL OR n.event_count < o.event_count"),
++                      "Affected session history shrank")
++        pair_keys = ["session_key", "product_key"]
++        previous_pairs = spark.table(PAIRS).join(affected, "session_key", "left_semi")
++        require_empty(previous_pairs.select(*pair_keys).join(pairs.select(*pair_keys), pair_keys, "left_anti"),
++                      "Affected pair history shrank")
++        require_empty(spark.table(PRODUCTS).join(product_keys, "product_key", "left_semi")
++                      .join(dim, "product_key", "left_anti"), "Affected product history shrank")
++
++        tables = [(SESSIONS, sessions, ["session_key"]), (PRODUCTS, dim, ["product_key"]),
++                  (PAIRS, pairs, pair_keys)]
++        for name, df, keys in tables:
++            check_frame(spark, name, df, keys)
++        metrics = ["view_count", "cart_count", "remove_count", "purchase_count"]
++        totals = pairs.groupBy("session_key").agg(F.count("*").alias("unique_products"),
++                                                  *(F.sum(k).alias(k) for k in metrics))
++        require_empty(sessions.select(*totals.columns).exceptAll(totals), "Session/product totals mismatch")
++        if (sessions.agg(F.sum("event_count")).first()[0] or 0) != valid.count():
++            raise ValueError("Affected session event count mismatch")
++        report = dict(events=total, missing_session=total-eligible, sessions=sessions.count(),
++                      products=dim.count(), pairs=pairs.count(), batch=batch,
++                      scope="affected", route_batches=len(ids))
++        print(f"ANA12_FAST_SCOPED {report} seconds={monotonic()-started:.1f}", flush=True)
++        merge_frames(spark, tables, incremental=True, fast=True)
++        # Retain whole-history count reconciliation before Gold can be published.
++        persisted = spark.table(SESSIONS).agg(F.sum("event_count")).first()[0] or 0
++        if persisted != eligible:
++            raise ValueError("Fast ANA12 full session coverage/count mismatch")
++        print(f"ANA12_FAST_SESSION_PASS seconds={monotonic()-started:.1f}", flush=True)
++        return report
++    finally:
++        for frame in reversed(cached):
++            frame.unpersist()
++
++
++def build_sessions(spark, batch, *, config=None, incremental=False,
++                   route_batches=None, checked_tables=None):
+     tables = ("silver.fact_events", "silver.source_progress", SESSIONS, PRODUCTS, PAIRS)
+     if spark.sparkContext.master == "yarn":
+         tables += ("bronze.ingestion_manifest",)
+-    guard(spark, batch, config, tables)
++    guard(spark, batch, config, tables, checked_tables=checked_tables)
++    if route_batches is not None:
++        if not incremental:
++            raise ValueError("Fast ANA12 requires incremental mode")
++        return build_sessions_fast(spark, batch, route_batches)
+     events = prepare(spark.table("silver.fact_events")).persist()
+     progress = spark.table("silver.source_progress")
+     cached = [events]
+@@ -138,22 +273,7 @@ def build_sessions(spark, batch, *, config=None, incremental=False):
+         require_empty(sessions.select(*totals.columns).exceptAll(totals), "Session/product totals mismatch")
+         report = dict(events=total, missing_session=total-eligible, sessions=sessions.count(),
+                       products=dim.count(), pairs=pairs.count(), batch=batch)
+-        # Commit sessions last so a retry can still detect coverage-only changes.
+-        for name, df, keys in reversed(tables):
+-            condition = ""
+-            if incremental:
+-                same = " AND ".join(f"t.{c} <=> s.{c}" for c in df.columns
+-                                    if c != "updated_batch_id")
+-                condition = f" AND NOT ({same})"
+-            match = " AND ".join(f"t.{k}=s.{k}" for k in keys)
+-            # Delta SQL works with the cluster JARs alone. Names and keys are constants.
+-            df.createOrReplaceTempView("tv3_silver_updates")
+-            try:
+-                spark.sql(f"""MERGE INTO {name} t USING tv3_silver_updates s ON {match}
+-                              WHEN MATCHED{condition} THEN UPDATE SET *
+-                              WHEN NOT MATCHED THEN INSERT *""").collect()
+-            finally:
+-                spark.catalog.dropTempView("tv3_silver_updates")
++        merge_frames(spark, tables, incremental=incremental)
+         return report
+     finally:
+         for frame in reversed(cached):
+diff --git a/tests/test_ana12_fast_v2.py b/tests/test_ana12_fast_v2.py
+new file mode 100644
+index 0000000..494bf0c
+--- /dev/null
++++ b/tests/test_ana12_fast_v2.py
+@@ -0,0 +1,110 @@
++"""Local, read-only transformation tests: no Delta/HDFS/table writes."""
++import os
++import tempfile
++import unittest
++from datetime import datetime
++
++from pyspark.sql import SparkSession
++from pyspark.sql import functions as F
++
++from pipelines.sessions.build_sessions import (
++    fast_session_keys, session_products, dimension,
++)
++from pipelines.sessions.reconstruct_sessions import session_frame
++
++
++class FastANA12Tests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        os.environ.setdefault("SPARK_LOCAL_IP", "127.0.0.1")
++        cls.tmp = tempfile.TemporaryDirectory()
++        cls.spark = (SparkSession.builder.master("local[2]")
++                     .appName("ana12-fast-v2-fixture")
++                     .config("spark.ui.enabled", "false")
++                     .config("spark.eventLog.enabled", "false")
++                     .config("spark.hadoop.fs.defaultFS", "file:///")
++                     .config("spark.sql.catalogImplementation", "in-memory")
++                     .config("spark.sql.shuffle.partitions", "2")
++                     .config("spark.sql.session.timeZone", "UTC")
++                     .config("spark.sql.warehouse.dir", cls.tmp.name)
++                     .getOrCreate())
++        cls.spark.sparkContext.setLogLevel("ERROR")
++        if cls.spark.sparkContext.master != "local[2]":
++            raise RuntimeError("Fixture must run locally")
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.spark.stop()
++        cls.tmp.cleanup()
++
++    @staticmethod
++    def ts(s):
++        return datetime.fromisoformat(s)
++
++    def progress(self, end):
++        return self.spark.createDataFrame(
++            [("cosmetics", self.ts("2020-02-01 00:00:00"), self.ts(end))],
++            "source_id string, coverage_start timestamp, complete_through timestamp",
++        )
++
++    def fixture(self):
++        raw = [
++            ("stable", "2020-02-23 11:00:00", "view", "p1", "old", False),
++            ("boundary", "2020-02-25 23:45:00", "cart", "p2", "old", False),
++            ("cross", "2020-02-25 23:50:00", "view", "p3", "old", False),
++            ("cross", "2020-02-26 00:10:00", "cart", "p3", "b_anchor", False),
++            ("cross", "2020-02-26 00:20:00", "purchase", "p3", "b_other", False),
++            ("second", "2020-02-26 12:00:00", "view", "p4", "b_other", False),
++            (None, "2020-02-26 13:00:00", "view", "p5", "b_other", True),
++        ]
++        return self.spark.createDataFrame(
++            [(k, "cosmetics", "u", self.ts(t), e, p, b, missing)
++             for k, t, e, p, b, missing in raw],
++            "session_key string, source_id string, user_key string, event_time timestamp, "
++            "event_type string, product_key string, batch_id string, missing boolean",
++        )
++
++    def test_all_batches_coverage_and_reference_parity(self):
++        events = self.fixture()
++        old_events = events.where("batch_id = 'old' AND NOT missing")
++        old = session_frame(old_events, self.progress("2020-02-26 00:00:00"), "old")
++        current = self.progress("2020-02-27 00:00:00")
++        route = events.where(F.col("batch_id").isin("b_anchor", "b_other"))
++        keys = fast_session_keys(route, old, current)
++        self.assertEqual({r.session_key for r in keys.collect()},
++                         {"boundary", "cross", "second"})
++        full_events = events.where("NOT missing")
++        scope = full_events.join(keys, "session_key", "left_semi")
++        fast_sessions = session_frame(scope, current, "b_anchor")
++        reference = session_frame(full_events, current, "b_anchor")
++        expected = reference.join(keys, "session_key", "left_semi")
++        self.assertEqual(set(fast_sessions.collect()), set(expected.collect()))
++        fast_pairs = session_products(scope, fast_sessions, "b_anchor")
++        ref_pairs = session_products(full_events, reference, "b_anchor")
++        self.assertEqual(set(fast_pairs.collect()),
++                         set(ref_pairs.join(keys, "session_key", "left_semi").collect()))
++        # Retry after sessions committed: coverage-only keys already complete;
++        # both new batch IDs remain in scope and cross-day facts are rebuilt.
++        retried = fast_session_keys(route, reference, current)
++        self.assertEqual({r.session_key for r in retried.collect()}, {"cross", "second"})
++
++    def test_product_history_retains_last_known_metadata(self):
++        rows = [
++            ("p", "cosmetics", 1, self.ts("2020-02-25 10:00:00"), "old", 10, "beauty", "brand"),
++            ("p", "cosmetics", 1, self.ts("2020-02-26 10:00:00"), "new", 10, "unknown", ""),
++            ("other", "cosmetics", 2, self.ts("2020-02-25 11:00:00"), "old2", 20, "other", "other"),
++        ]
++        events = self.spark.createDataFrame(
++            rows, "product_key string, source_id string, product_id long, event_time timestamp, "
++                  "event_id string, category_id long, category_code string, brand string"
++        )
++        keys = events.where("event_id = 'new'").select("product_key").distinct()
++        scoped = dimension(events.join(keys, "product_key", "left_semi"), "batch")
++        full = dimension(events, "batch").join(keys, "product_key", "left_semi")
++        self.assertEqual(set(scoped.collect()), set(full.collect()))
++        row = scoped.first()
++        self.assertEqual((row.category_code, row.brand), ("beauty", "brand"))
++
++
++if __name__ == "__main__":
++    unittest.main()
