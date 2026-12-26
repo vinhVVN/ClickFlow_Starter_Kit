@@ -1,4 +1,8 @@
 # CHANGELOG
+## 26/12/2026 — TV4 giới hạn plan string cho driver ML11
+- Log fixture YARN do người dùng cung cấp có Java heap OOM trong spark-listener-group-eventLog/EventLogFileWriter; driver thực tế 512m. Thêm spark.sql.maxPlanStringLength=8192 trước action đầu tiên trong ml11_snapshot, áp dụng cả fixture và production đến Gold MERGE trong cùng session. Không đổi RAM, partitions, event-log enabled, T=5 hoặc f14.
+- Đây là giới hạn mô tả plan theo tài liệu Spark 3.5.7, không cắt dữ liệu hay checkpoint lineage. Chưa chứng minh xử lý hết driver OOM trên cluster; cần chạy lại fixture YARN.
+- Kiểm tra local: 12 unit test PASS; hai fixture T=5 PASS trong 59.703s trên Spark 3.5.7/Java 11/Python 3.11.17, có assert giới hạn 8192 và giữ f14/nhãn/audit. Log `/tmp/ml11_plan_unit.log`, `/tmp/ml11_plan_fixture.log`; git diff --check PASS. Local fixture chưa mô phỏng driver 512m và event log HDFS trên YARN.
 ## 26/12/2026 — TV4 giảm cache heap và giới hạn Window Prefix ML11
 - Giữ nguyên file tài nguyên hiện có và 24 shuffle partitions. Cache trung gian ML11/Gold dùng DISK_ONLY, split dùng MEMORY_AND_DISK; materialize trước khi thu hồi đầu vào, giữ cleanup khi lỗi. Không sửa ETL, sessionization, contract, feature policy hay tạo bảng Delta mới.
 - Prefix chỉ groupBy các cột cần thiết, giữ tối đa max(T) nhóm timestamp đầu trước cumulative Window; count từng nhóm giữ nguyên để phát hiện tie. Outcome toàn phiên tái sử dụng cho nhãn và thống kê max/p50/p95/p99; log START/DONE/FAILED, thời gian và số dòng từng bước.

@@ -71,6 +71,7 @@ class ML11SnapshotTests(unittest.TestCase):
         sc = spark.sparkContext
         before = sc._jsc.getPersistentRDDs().size()
         with ml11_snapshot(*fixture(spark, long_tail), 5) as (features, stats):
+            self.assertEqual(spark.conf.get("spark.sql.maxPlanStringLength"), "8192")
             self.assertEqual(stats["audit_by_status"], {
                 "eligible": 3, "purchase_at_or_before_cutoff": 1, "interaction_tie_at_cutoff": 1,
                 "insufficient_interactions": 1, "no_valid_split": 1,

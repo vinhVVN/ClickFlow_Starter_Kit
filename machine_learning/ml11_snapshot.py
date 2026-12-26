@@ -130,6 +130,10 @@ def ml11_snapshot(events, sessions, progress, observation_t):
     """Dùng chung các phép biến đổi EPP và giới hạn thời gian giữ cache trên executor."""
     if type(observation_t) is not int or observation_t not in OBSERVATION_WINDOWS:
         raise ValueError("T không hợp lệ")
+    # EventLoggingListener chạy trong driver. Plan của lineage/cache có thể
+    # rất dài dù fixture ít dòng; giới hạn mô tả trước action đầu tiên.
+    # Giữ thiết lập đến Gold MERGE trong cùng Spark session, không tắt event log.
+    events.sparkSession.conf.set("spark.sql.maxPlanStringLength", "8192")
     sessions = sessions.select("session_key", "source_id", "session_start", "session_end",
                                "event_count", "is_finalized", "is_censored")
     with ExitStack() as output:
