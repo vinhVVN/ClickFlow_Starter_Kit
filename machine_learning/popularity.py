@@ -70,14 +70,25 @@ def build_daily_popularity(
                     | (F.col("event_source") != F.col("session_source"))).limit(1).count():
         raise ValueError("event_sessions: tham chiếu không tồn tại hoặc khác nguồn")
 
+    views = view_rows(events)
+    mapped_views = views.join(links.select("event_id", "session_start"), "event_id", "inner")
+    return popularity_from_views(views, mapped_views)
+
+
+def view_rows(events, *extra):
+    """Không loại view thiếu session hoặc product khỏi mẫu số lịch sử."""
     views = events.filter(F.col("event_type") == "view").select(
-        "event_id", "source_id", "event_time", "product_id")
+        "event_id", "source_id", "event_time", "product_id", *extra)
     if isinstance(events.schema["product_id"].dataType, StringType):
         views = views.withColumn("product_id", F.when(
             ~F.col("product_id").rlike(r"^\s*$"), F.col("product_id")))
 
-    needed = (views.filter(F.col("product_id").isNotNull())
-              .join(links.select("event_id", "session_start"), "event_id", "inner")
+    return views
+
+
+def popularity_from_views(views, mapped_views):
+    """Ngày tra cứu lấy từ phiên, ngày đếm lịch sử lấy từ event."""
+    needed = (mapped_views.filter(F.col("product_id").isNotNull())
               .select("source_id", "product_id", F.to_date("session_start").alias("day")).distinct())
     history = views.filter(
         (F.col("event_time") >= F.to_timestamp(F.lit(SPLIT_WINDOWS[0][1])))
