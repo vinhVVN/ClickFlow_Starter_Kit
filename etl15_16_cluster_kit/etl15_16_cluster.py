@@ -115,7 +115,7 @@ try:
     check(fs.exists(jpath),'Sandbox not reserved by launcher')
     # Spark can create its default warehouse during session initialization. No other pre-existing data is allowed.
     check(all(x.getPath().getName()=='warehouse' for x in fs.listStatus(jpath)),'Sandbox is not fresh; refuse to overwrite')
-    check(not s.catalog.databaseExists('silver') and not s.catalog.databaseExists('gold'),'Existing catalog databases; refuse to run')
+    check(not s.catalog.databaseExists('bronze') and not s.catalog.databaseExists('silver') and not s.catalog.databaseExists('gold'),'Existing catalog databases; refuse to run')
     report['spark_config']={k:sc.getConf().get(k,'unknown') for k in ('spark.driver.memory','spark.executor.instances','spark.executor.memory','spark.executor.cores','spark.executor.memoryOverhead','spark.dynamicAllocation.enabled')}
     emit('ETL15_16_ISOLATION',{'app_id':sc.applicationId,'master':sc.master,'catalog':external,'root':root,'warehouse':s.conf.get('spark.sql.warehouse.dir'),'production_reads':['bronze.events','bronze.ingestion_manifest'],'reserved_replay_used':False})
     report['git_commit']=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
@@ -123,10 +123,10 @@ try:
     report['same_source_code_as_local']={n: v==reference.get('source_sha256',{}).get(n) for n,v in report['source_sha256'].items()}
     sc.setLogLevel('WARN')
     ddl=(repo/'contracts/create_tables.sql').read_text(); ddl='\n'.join(l for l in ddl.splitlines() if not l.lstrip().startswith('--'))
-    allowed=set(TABLES+['silver.source_progress','silver.quarantine_events','gold.publish_state']+['gold.v_'+k for k in KEYS])
+    allowed=set(TABLES+['bronze.ingestion_manifest','silver.source_progress','silver.quarantine_events','gold.publish_state']+['gold.v_'+k for k in KEYS])
     for stmt in ddl.replace('${ROOT}',root).split(';'):
         stmt=stmt.strip(); m=re.match(r'CREATE (?:TABLE|VIEW) IF NOT EXISTS ([\w.]+)',stmt,re.I)
-        if stmt in ('CREATE DATABASE IF NOT EXISTS silver','CREATE DATABASE IF NOT EXISTS gold'):
+        if stmt in ('CREATE DATABASE IF NOT EXISTS bronze','CREATE DATABASE IF NOT EXISTS silver','CREATE DATABASE IF NOT EXISTS gold'):
             db=stmt.split()[-1]
             s.sql(f"CREATE DATABASE {db} LOCATION '{root}/warehouse/{db}.db'")
         elif m and m.group(1) in allowed:
@@ -155,6 +155,18 @@ try:
     check((oldn,newn,n)==(232674,126029,358703),'Sample sizes differ from local benchmark')
     input_bytes=fs.getContentSummary(s._jvm.org.apache.hadoop.fs.Path(root+'/snapshots/input_bronze')).getLength()
     report.update(history_rows=oldn,new_rows=newn,total_rows=n,batches=ids,hdfs_input_parquet_bytes=input_bytes,driver_memory=sc.getConf().get('spark.driver.memory','unknown'),spark_version=s.version,measurement_order=['full','incremental']); emit('EXP02_INPUT',report); save()
+    manifest = s.table('bronze.ingestion_manifest')
+    m.select(*manifest.columns).write.format('delta').mode('append').save(
+        loc('bronze.ingestion_manifest')
+    )
+    sandbox_manifest = s.table('bronze.ingestion_manifest')
+    check(sandbox_manifest.count() == len(ids), 'Sandbox manifest count mismatch')
+    check({r.batch_id for r in sandbox_manifest.select('batch_id').collect()} == set(ids),
+          'Sandbox manifest batch mismatch')
+    emit('ETL15_16_MANIFEST_READY', {
+        'batches': len(ids),
+        'location': loc('bronze.ingestion_manifest')
+    })
     before=raw.where(F.col('batch_id').isin(oldids)); incoming=raw.where(F.col('batch_id').isin(newids))
     base, bad=split(classify(before)); check(bad.count()==0,'baseline must be clean'); write('silver.fact_events',base)
     progress('2019-11-03'); old=oldids[0]; anchor=newids[0]
