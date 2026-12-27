@@ -1,5 +1,15 @@
 # ANA16 · Kiểm tra phiên và công bố KPI
 
+## Đối soát cụm ngày 27/12/2026
+
+[SQL Lab](../../dashboard/ana16_gold_qa.sql) trả về 150 ngày, 8.210.066 cặp xem, 912.440 thêm sau xem và 139.830 mua sau cả hai bước. Con trỏ business v3 khớp sáu view. Truy vấn lịch sử qua Delta với con trỏ v2 trả về 149 ngày và 138.754 cặp mua đúng thứ tự. Bản v3 thêm 1.076 cặp. Đây là so sánh hai phiên bản đã công bố.
+
+- YARN 0051 kiểm tra toàn bộ Silver v5. 4.471.694 dòng và 4.471.694 khóa phiên duy nhất. 20.415.195 sự kiện gắn phiên cộng 4.559 sự kiện thiếu mã bằng tổng Gold.
+- Ngày 02/02/2020 UTC có 156.196 sự kiện và 136 sự kiện thiếu mã. 11 nhóm danh mục cùng khớp SQL Lab. Lọc thêm apparel.glove cho phễu 175 → 29 → 7, còn 97 trên 118 cặp có giỏ chưa mua.
+- Bộ lọc danh mục không đổi chỉ số tổng quan. Bảng hành trình giữ nguyên khi đổi ngày, biểu đồ giờ cập nhật theo ngày. Bốn KPI và chuỗi ngày giữ đúng giá trị khi tải lại toàn kỳ. Ép truy vấn lại số sự kiện cho 20.419.754. [Minh chứng](../../results/ana16/gold-qa.json).
+
+## Lần kiểm tra local ngày 24/12
+
 Ngày 24/12/2026, TV3 kiểm tra dữ liệu mẫu bằng Spark 3.5.7, Delta 3.3.2 và Java 17 trên WSL2. Kết quả dưới đây phân biệt thử nghiệm trong catalog tạm và việc đọc dữ liệu từ cụm. Không thay con trỏ Gold của nhóm.
 
 ## Dữ liệu thật trong môi trường thử riêng

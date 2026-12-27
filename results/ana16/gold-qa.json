@@ -1,0 +1,216 @@
+{
+  "date_vn": "2026-12-27",
+  "scope": "Cosmetics, 2019-10-01 through 2020-02-27 UTC",
+  "versions": {
+    "sessions": 5,
+    "events": 46,
+    "publish_state": 3
+  },
+  "thrift": [
+    "stream_name\trun_id\tpublished_at",
+    "business\tb_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t2026-12-26 19:51:56.472105",
+    "run_id\tdays\tmin(session_date)\tmax(session_date)\tsum(viewed_pairs)\tsum(cart_after_view_pairs)\tsum(purchased_after_cart_pairs)\tsum(direct_purchase_pairs)",
+    "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t150\t2019-10-01\t2020-02-27\t8210066\t912440\t139830\t1120756",
+    "run_id\tcount(1)\tsum(event_count)\tsum(missing_session_events)\tsum((IF((event_date = 2020-02-02), event_count, 0)))",
+    "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t14395\t20419754\t4559\t156196",
+    "run_id\tcount(1)\tsum(viewed_pairs)\tsum(cart_after_view_pairs)\tsum(purchased_after_cart_pairs)\tsum(direct_purchase_pairs)",
+    "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t1614\t8210066\t912440\t139830\t1120756",
+    "run_id\tcount(1)\tsum(cart_pairs)\tsum(abandoned_pairs)",
+    "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t1614\t4775224\t4156439",
+    "run_id\tcount(1)",
+    "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t16",
+    "run_id\tcount(1)",
+    "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t3141964",
+    "stream_name\trun_id\tpublished_at",
+    "business\tb_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a\t2026-12-26 19:51:56.472105"
+  ],
+  "sql_lab": [
+    {
+      "sql": "SELECT p.run_id, p.published_at, count(*) AS days, sum(f.viewed_pairs) AS views_total, sum(f.cart_after_view_pairs) AS carts_total, sum(f.purchased_after_cart_pairs) AS bought_total FROM gold.publish_state p JOIN gold.v_funnel_daily f ON p.run_id=f.run_id WHERE p.stream_name='business' GROUP BY p.run_id, p.published_at",
+      "status": "success",
+      "data": [
+        {
+          "run_id": "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a",
+          "published_at": "2026-12-26T19:51:56.472105",
+          "days": 150,
+          "views_total": 8210066,
+          "carts_total": 912440,
+          "bought_total": 139830
+        }
+      ]
+    },
+    {
+      "sql": "SELECT source_id, event_date, sum(event_count) AS events,sum(missing_session_events) AS missing FROM gold.v_hourly_behavior WHERE event_date=DATE '2020-02-02' AND source_id='cosmetics' GROUP BY source_id,event_date",
+      "status": "success",
+      "data": [
+        {
+          "source_id": "cosmetics",
+          "event_date": "2020-02-02",
+          "events": 156196,
+          "missing": 136
+        }
+      ]
+    },
+    {
+      "sql": "SELECT f.category_code AS category, sum(viewed_pairs) AS viewed, sum(cart_after_view_pairs) AS cart_view, sum(purchased_after_cart_pairs) AS bought, sum(c.cart_pairs) AS cart_count,sum(c.abandoned_pairs) AS abandon FROM gold.v_funnel_by_category f JOIN gold.v_cart_abandonment c ON f.run_id=c.run_id AND f.session_date=c.session_date AND f.source_id=c.source_id AND f.category_code=c.category_code WHERE f.session_date=DATE '2020-02-02' AND f.source_id='cosmetics' GROUP BY f.category_code ORDER BY viewed DESC",
+      "status": "success",
+      "data": [
+        {
+          "category": "unknown",
+          "viewed": 60559,
+          "cart_view": 5753,
+          "bought": 836,
+          "cart_count": 36101,
+          "abandon": 32433
+        },
+        {
+          "category": "appliances.environment.vacuum",
+          "viewed": 649,
+          "cart_view": 37,
+          "bought": 6,
+          "cart_count": 106,
+          "abandon": 95
+        },
+        {
+          "category": "furniture.living_room.cabinet",
+          "viewed": 182,
+          "cart_view": 7,
+          "bought": 0,
+          "cart_count": 14,
+          "abandon": 13
+        },
+        {
+          "category": "apparel.glove",
+          "viewed": 175,
+          "cart_view": 29,
+          "bought": 7,
+          "cart_count": 118,
+          "abandon": 97
+        },
+        {
+          "category": "stationery.cartrige",
+          "viewed": 156,
+          "cart_view": 11,
+          "bought": 4,
+          "cart_count": 99,
+          "abandon": 77
+        },
+        {
+          "category": "furniture.bathroom.bath",
+          "viewed": 99,
+          "cart_view": 6,
+          "bought": 0,
+          "cart_count": 26,
+          "abandon": 23
+        },
+        {
+          "category": "accessories.bag",
+          "viewed": 89,
+          "cart_view": 2,
+          "bought": 0,
+          "cart_count": 2,
+          "abandon": 2
+        },
+        {
+          "category": "appliances.personal.hair_cutter",
+          "viewed": 31,
+          "cart_view": 0,
+          "bought": 0,
+          "cart_count": 2,
+          "abandon": 2
+        },
+        {
+          "category": "appliances.personal.massager",
+          "viewed": 11,
+          "cart_view": 1,
+          "bought": 0,
+          "cart_count": 1,
+          "abandon": 1
+        },
+        {
+          "category": "accessories.cosmetic_bag",
+          "viewed": 9,
+          "cart_view": 1,
+          "bought": 0,
+          "cart_count": 3,
+          "abandon": 3
+        },
+        {
+          "category": "appliances.environment.air_conditioner",
+          "viewed": 2,
+          "cart_view": 1,
+          "bought": 0,
+          "cart_count": 1,
+          "abandon": 1
+        }
+      ]
+    },
+    {
+      "sql": "SELECT p.run_id,COUNT(*) AS days,MAX(f.session_date) AS last_day,\n       SUM(f.viewed_pairs) AS viewed, SUM(f.cart_after_view_pairs) AS carts,\n       SUM(f.purchased_after_cart_pairs) AS bought\nFROM gold.publish_state VERSION AS OF 2 p\nJOIN gold.funnel_daily f ON f.run_id = p.run_id\nWHERE p.stream_name='business'\nGROUP BY p.run_id",
+      "status": "success",
+      "data": [
+        {
+          "run_id": "b_2f445ed635c6b8044416ac6281abd25b7df0b5189e8a0df5258fc56566302e67",
+          "days": 149,
+          "last_day": "2020-02-26",
+          "viewed": 8149659,
+          "carts": 906293,
+          "bought": 138754
+        }
+      ]
+    },
+    {
+      "sql": "SELECT p.run_id,COUNT(*) AS days,MAX(f.session_date) AS last_day,\n       SUM(f.viewed_pairs) AS viewed, SUM(f.cart_after_view_pairs) AS carts,\n       SUM(f.purchased_after_cart_pairs) AS bought\nFROM gold.publish_state VERSION AS OF 3 p\nJOIN gold.funnel_daily f ON f.run_id = p.run_id\nWHERE p.stream_name='business'\nGROUP BY p.run_id",
+      "status": "success",
+      "data": [
+        {
+          "run_id": "b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a",
+          "days": 150,
+          "last_day": "2020-02-27",
+          "viewed": 8210066,
+          "carts": 912440,
+          "bought": 139830
+        }
+      ]
+    }
+  ],
+  "dashboard": {
+    "slug": "tv3-clickflow-business",
+    "published": true
+  },
+  "chart_rows": {
+    "7": 1,
+    "8": 1,
+    "9": 1,
+    "10": 1,
+    "11": 150,
+    "12": 1614,
+    "13": 150,
+    "14": 1,
+    "15": 1,
+    "16": 1,
+    "17": 13,
+    "18": 500,
+    "19": 16,
+    "20": 24
+  },
+  "yarn_session_keys": "PASS SESSION_KEYS application_1797995394702_0051 {\"n\": 4471694, \"unique_keys\": 4471694, \"mapped\": 20415195, \"latest\": \"2020-02-27\"}",
+  "reload": {
+    "events": {
+      "Số sự kiện": 20419754
+    },
+    "product": "UI timeout first time, 500 rows on second load"
+  },
+  "qa": [
+    "PASS 14/14 Gold chart responses returned rows",
+    "PASS 6 views and before/after pointer = SQL Lab b_948cf82b129585d750d5a8df83240c45ffdeb0c56c22e758e4ef8d8bf1aecd1a",
+    "PASS full dashboard reload KPIs and daily series",
+    "PASS live 20419754 4559 8210066 912440 139830 1120756 4775224 4156439",
+    "PASS day 156196 136 61962 5848 853 6991 36473 32747",
+    "PASS cat 156196 136 175 29 7 38 118 97",
+    "PASS 11 category controls on 02 Feb 2020 vs SQL Lab",
+    "PASS journey unaffected by date/category, hourly series responds to date",
+    "PASS product screening, first attempt UI timeout, second UI succeeded",
+    "PASS SESSION_KEYS application_1797995394702_0051 {\"n\": 4471694, \"unique_keys\": 4471694, \"mapped\": 20415195, \"latest\": \"2020-02-27\"}"
+  ]
+}

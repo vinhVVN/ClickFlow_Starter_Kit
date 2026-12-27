@@ -126,6 +126,13 @@ def main():
         return cid
 
 
+    # A previously published dashboard can have renamed charts. Protect those
+    # resources before the first dataset or chart upsert, not just at the end.
+    dashboards = api("/api/v1/dashboard/?q=(page_size:100)")["result"]
+    for dashboard in dashboards:
+        if dashboard.get("slug") == "tv3-clickflow-business" and dashboard.get("published"):
+            raise RuntimeError("TV3 Gold is already published. Use dashboard/ana16_gold_qa.sql to verify it.")
+
     rows = api("/api/v1/dataset/?q=(page_size:100)")["result"]
     found = next((r for r in rows if r["table_name"] == "TV3_Silver_Sessions_Daily"), None)
     silver = (

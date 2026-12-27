@@ -1,5 +1,17 @@
 # ANA15 · Truy vấn CSV, Parquet và Delta
 
+## Đối chiếu trên YARN ngày 25/12/2026
+
+Ứng dụng `application_1797995394702_0028` dùng 3 executor, 1 lõi mỗi executor, 24 shuffle partition. Cùng mẫu Silver v43, 3 truy vấn trên 3 định dạng, lặp 3 lượt sau khi làm nóng. Trong [27 phép đo](../../results/ana15/exp03-yarn.json), cả 9 tổ hợp có số byte đọc và trung vị tính lại khớp nhật ký. Đã lược địa chỉ mạng của executor.
+
+| Truy vấn | CSV | Parquet | Delta |
+|---|---:|---:|---:|
+| Đếm theo loại sự kiện | 853 ms | 642 ms | 1.753 ms |
+| Phễu chuyển đổi | 911 ms | 642 ms | 1.892 ms |
+| Lọc một ngày | 949 ms | 828 ms | 1.900 ms |
+
+Parquet nhanh nhất trên mẫu 3 ngày trong lần đo này. Với bảng dùng chung, Delta còn có vai trò cập nhật theo khóa và đối chiếu phiên bản công bố. Không ngoại suy độ trễ của mẫu cho toàn bộ lịch sử.
+
 ## Kết quả thử ngày 24/12/2026
 
 Mẫu Cosmetics gồm 478.644 sự kiện từ 01/02 đến hết 03/02/2020 UTC và 330.993 cặp phiên–sản phẩm. Đã đọc danh sách tệp đang hoạt động từ log Delta của `silver.fact_events` phiên bản 43. Có 24 tệp giao với khoảng thử, gồm cả một phần ngày 04/02 đã loại trước khi đo. Chỉ dùng CSV trong thư mục thử nghiệm để so sánh định dạng. Mọi kết quả trong bảng là **Spark local[2] trên WSL2**. [Kết quả từng lượt](../../results/ana15/exp03-local.json) có mã ứng dụng, job, stage và số byte.

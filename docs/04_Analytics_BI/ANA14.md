@@ -1,13 +1,21 @@
 # ANA14 · Dựng dashboard nghiệp vụ từ Gold
 
-**Trạng thái ngày 23/12/2026** Đã triển khai dashboard Superset sáu tab và 14 biểu đồ, đọc trực tiếp bốn dataset Gold. Dashboard giữ trạng thái Draft vì Gold chưa có bản công bố. Dashboard Silver riêng đã hiển thị dữ liệu thật. Xem [bằng chứng triển khai](SUPERSET_20261223.md). Dùng kết nối Spark Thrift của TV1. Chạy [kiểm tra ANA13](../../dashboard/ana13_smoke.sql) trước khi tạo bốn virtual dataset từ [các truy vấn ANA14](../../dashboard/ana14_business.sql). Mỗi truy vấn tạo một dataset. Giữ run_id trong phần kiểm tra để tránh ghép số của hai lần publish. Không upload file.
+## Kết quả trên Superset ngày 27/12/2026
 
-| Tab | Dataset | Chart và bộ lọc |
-|---|---|---|
-| Tổng quan | Câu 1 | Tổng event, tỷ lệ event có mã phiên, biểu đồ theo giờ UTC, thời điểm publish. Lọc source_id, event_date và event_type. |
-| Chuyển đổi | Câu 2 | Phễu N1 → N2 → N3, tỷ lệ chuyển đổi, số cặp mất ở mỗi bước, bỏ giỏ, mua trực tiếp. Lọc source_id, session_date, category_code. |
-| Sản phẩm | Câu 3 | Bảng sản phẩm có is_low_conversion = true, sắp conversion_gap tăng dần. Hiện ngày, nguồn, nhóm, sản phẩm, viewed_pairs, conversion_rate và category_conversion_rate. Giữ đúng từng ngày và nguồn. |
-| Hành trình | Câu 4 và câu 1 | Heatmap từ from_event đến to_event theo SUM(transition_count), chỉ lọc nguồn. Dùng câu 1 cho biểu đồ hoạt động theo giờ. Không áp bộ lọc ngày hay nhóm lên transition. |
+Dashboard `/superset/dashboard/tv3-clickflow-business/` đã công bố trong Superset của nhóm. 14 biểu đồ đọc trực tiếp 4 dataset qua Spark Thrift Server, sử dụng 6 view Gold. Thống kê theo ngày dùng cả sự kiện thiếu phiên. Phễu và giỏ hàng dùng cặp phiên và sản phẩm đã chốt. Đơn vị thời gian là UTC.
+
+| Trang | Cách đọc và phạm vi lọc |
+|---|---|
+| Tổng quan | 20.419.754 sự kiện, 99,98% có mã phiên, 1,70% chuyển đổi đúng chuỗi, 87,04% bỏ giỏ trong phiên. Nhận nguồn và ngày. |
+| Phễu | Theo ngày và danh mục. Phân biệt mua đúng chuỗi, mua thiếu chuỗi và cặp dừng ở từng bước. |
+| Phục hồi giỏ | 4.156.439 trên 4.775.224 cặp có giỏ chưa mua sau lần thêm đầu. Nhận nguồn, ngày và danh mục. |
+| Sản phẩm | Cờ is_low_conversion, tối thiểu 100 cặp đã xem, so với danh mục cùng ngày. Sắp theo chênh lệch tăng dần, tối đa 500 dòng. |
+| Hành trình | Bảng 16 kiểu chuyển bước chỉ nhận nguồn. Biểu đồ 24 giờ nhận nguồn và ngày. |
+| Khuyến nghị | Nội dung tham chiếu cố định cho 01/10/2019 đến 27/02/2020, cần xem lại khi thay kỳ. |
+
+Chạy [ba câu SQL Lab](../../dashboard/ana16_gold_qa.sql) riêng lẻ, so với [kết quả nghiệm thu](../../results/ana16/gold-qa.json). Tải lại dashboard rồi xác nhận thời điểm công bố và mã lô trước khi so sánh. Lần tải đầu của bảng sản phẩm vượt 60 giây. Lần thứ hai hiển thị 500 dòng. Khi cụm bận, kiểm tra Thrift và thử lại sau khi truy vấn trước kết thúc.
+
+Bộ cài ngày 23/12 chỉ phục vụ khởi tạo. Kiểm tra dashboard đã publish trước khi tạo hoặc cập nhật biểu đồ để tránh trùng tên sau chỉnh sửa. Bản xuất ngày 27/12 trong gói bàn giao TV3 gồm cấu hình, đã loại thông tin kết nối.
 
 ## Metrics cho Superset
 
