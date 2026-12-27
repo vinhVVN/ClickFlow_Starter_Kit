@@ -14,6 +14,7 @@ from machine_learning.gold_writer import prepare_purchase_features
 from machine_learning.validation import (
     validate_features, validate_no_purchase_leakage, validate_predictions,
 )
+from machine_learning.acceptance import compare_metrics, sql_confusion, assert_same_rows
 
 
 class ML16EPPValidationTests(unittest.TestCase):
@@ -79,6 +80,58 @@ class ML16EPPValidationTests(unittest.TestCase):
                          feature_id("s1", "2019-10-10T10:00:00Z", "epp_v4_cosmetics_t05"))
         self.assertNotEqual(original.first().feature_id, changed.first().feature_id)
         self.assertIsNotNone(original.first().feature_updated_at)
+
+    def test_null_nan_and_bad_metadata_are_rejected(self):
+        gold = prepare_purchase_features(self._features(), "epp_v4_cosmetics_t05", "b1", 5)
+        for column, value, dtype in (("source_id", None, "string"),
+                                      ("observation_interaction_count", None, "int"),
+                                      ("split", None, "string"), ("label", 2, "int"),
+                                      ("feature_id", " ", "string"),
+                                      (FEATURE_COLUMNS[0], float("nan"), "double")):
+            with self.subTest(feature=column), self.assertRaises(ValueError):
+                validate_features(gold.withColumn(column, F.lit(value).cast(dtype)), 5)
+        base = (gold.select("feature_id", "session_key", "source_id", "observation_time")
+                .withColumn("model_version", F.lit("rf"))
+                .withColumn("probability", F.lit(.5))
+                .withColumn("prediction", F.lit(1))
+                .withColumn("scored_at", F.expr("current_timestamp() + INTERVAL 1 DAY")))
+        self.assertEqual(validate_predictions(base, gold, "rf", threshold=.5,
+                         require_complete=True, require_fresh=True)["prediction_count"], 1)
+        cases = (("model_version", None, "string"), ("probability", float("nan"), "double"),
+                 ("probability", float("inf"), "double"), ("prediction", None, "int"),
+                 ("prediction", 0, "int"), ("session_key", "wrong", "string"),
+                 ("source_id", "multi_category", "string"), ("feature_id", None, "string"))
+        for column, value, dtype in cases:
+            with self.subTest(prediction=column, value=value), self.assertRaises(ValueError):
+                validate_predictions(base.withColumn(column, F.lit(value).cast(dtype)), gold, "rf", threshold=.5)
+        with self.assertRaisesRegex(ValueError, "thiếu prediction"):
+            validate_predictions(base.limit(0), gold, "rf", require_complete=True)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            validate_predictions(base.withColumn("scored_at", F.to_timestamp(F.lit("2000-01-01"))),
+                                 gold, "rf", require_fresh=True)
+
+    def test_sql_confusion_null_metrics_and_multiset_comparison(self):
+        scored = self.spark.createDataFrame([(1, .8), (0, .7), (0, .1), (1, .2), (None, .9)],
+                                           "label int, probability_positive double")
+        metrics = sql_confusion(scored, .5)
+        self.assertEqual([metrics[k] for k in ("tp", "fp", "tn", "fn")], [1, 1, 1, 1])
+        self.assertEqual(metrics["eligible_count"], 4)
+        self.assertEqual(metrics["f1"], .5)
+        undefined = sql_confusion(scored, 1.0)
+        self.assertIsNone(undefined["precision"])
+        self.assertIsNone(undefined["f1"])
+        actual = dict(row_count=4, positive_count=2, threshold=.5, precision=None,
+                      recall=0., f1=None, pr_auc=.5, roc_auc=.5)
+        expected = dict(actual, eligible_count=4)
+        compare_metrics(actual, expected)
+        with self.assertRaises(ValueError):
+            compare_metrics(actual, dict(expected, precision=0.))
+        with self.assertRaises(ValueError):
+            compare_metrics(actual, dict(expected, roc_auc=float("nan")))
+        a = self.spark.createDataFrame([(1,), (2,)], "key int")
+        b = self.spark.createDataFrame([(1,), (1,)], "key int")
+        with self.assertRaises(ValueError):
+            assert_same_rows(a, b, ["key"], "changed")
 
 
 if __name__ == "__main__":

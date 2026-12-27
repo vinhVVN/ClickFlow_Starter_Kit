@@ -1,4 +1,12 @@
 # CHANGELOG
+## 27/12/2026 — TV4 triển khai bộ nghiệm thu ML15–ML16
+- Giữ Cosmetics/f14/T=5 và config/schema/model hiện có. Mở rộng SQL dashboard bằng last_scored_at/coverage; thêm installer Superset 5 chuẩn bị 7 virtual datasets/11 chart, filter scopes, weighted ratios, histogram đủ 10 bucket và export cấu hình allowlist. Specification đã tạo; chưa kết nối/triển khai Superset thật.
+- Bổ sung validation NULL/NaN/Infinity, unique current session, prediction metadata/threshold/completeness/freshness. Thêm audit read-only pin Delta versions, xác minh artifact, prefix/split/label Silver, metric cùng training feature version và retry so multiset (bỏ riêng scored_at). Thiếu lineage/retry evidence trả exit 2, lỗi thực exit 1; không silently PASS.
+- Thêm runner fixture YARN sandbox kiểm tra future mutation/f14, early purchase/tie, boundary/censored và Delta MERGE/view retry/freshness/late cutoff. Fixture không ghi production hoặc drop/reset namespace.
+- Local Spark 3.5.7 / Java 11 / Python 3.11.17, Delta fixture 3.3.2: **47 test PASS** (16 unit; 5 dashboard; 5 validation; 2 oracle; 1 Delta; 18 regression prefix/popularity/labels/split/readiness/handoff). AST và git diff --check PASS. Lần đầu fixture dashboard lỗi Decimal/float và naive timezone; sửa test sang UTC-aware, giữ log lỗi và log chạy lại.
+- Evidence/commands/hashes: `results/ml15_ml16/local_verification.json`; chi tiết `results/ml15_ml16/README.md`, runbook `dashboard/ML15_ML16_RUNBOOK.md`. Model/metrics/count cũ không được dùng làm actual của lần này.
+- Người dùng chạy cluster trong VM Master. Host workspace không kết nối được cf-master:8090/10000/9083 (DNS về localhost); chưa xác định IP/tunnel VM. Thêm preflight read-only `scripts/check_ml15_vm.py`. **ML15 deployment/UI và ML16 cluster acceptance vẫn BLOCKED**, cần log VM, lineage train và retry thật trước khi đóng task/ML17.
+
 ## 26/12/2026 — TV4 giới hạn plan string cho driver ML11
 - Log fixture YARN do người dùng cung cấp có Java heap OOM trong spark-listener-group-eventLog/EventLogFileWriter; driver thực tế 512m. Thêm spark.sql.maxPlanStringLength=8192 trước action đầu tiên trong ml11_snapshot, áp dụng cả fixture và production đến Gold MERGE trong cùng session. Không đổi RAM, partitions, event-log enabled, T=5 hoặc f14.
 - Đây là giới hạn mô tả plan theo tài liệu Spark 3.5.7, không cắt dữ liệu hay checkpoint lineage. Chưa chứng minh xử lý hết driver OOM trên cluster; cần chạy lại fixture YARN.

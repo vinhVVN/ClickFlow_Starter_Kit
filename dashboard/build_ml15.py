@@ -149,8 +149,18 @@ class SupersetAPI:
         self.session.headers.update({"X-CSRFToken": token, "Referer": self.url + "/"})
 
     def request(self, method, path, body=None):
-        response = self.session.request(method, self.url + path, json=body, timeout=180,
-                                        allow_redirects=False)
+        import requests
+        endpoint = path.split('?')[0]
+        print(f"Superset {method} {endpoint}", flush=True)
+        try:
+            response = self.session.request(method, self.url + path, json=body, timeout=(10, 180),
+                                            allow_redirects=False)
+        except requests.exceptions.Timeout:
+            raise RuntimeError(
+                f"Timeout Superset {method} {endpoint}. "
+                "Nếu là POST, server có thể đã tạo object; kiểm tra trước khi chạy lại. "
+                "Cần log Superset và kiểm tra Spark Thrift, không tự động retry POST."
+            ) from None
         if not 200 <= response.status_code < 300:
             # Do not print server response bodies (may contain connection credentials).
             raise RuntimeError(f"Superset {method} {path.split('?')[0]} HTTP {response.status_code}")
@@ -179,8 +189,13 @@ def apply_spec(api, spec, database_id, state_path):
             "dashboard_title": spec["title"], "slug": SLUG, "published": False})["id"]
         save()
     for name, dataset in spec["datasets"].items():
+        print(f"Dataset {name}: {dataset['table_name']}", flush=True)
         if name not in state["datasets"]:
+            state["pending_dataset"] = {"key": name, "table_name": dataset["table_name"],
+                                        "started_at": datetime.now(timezone.utc).isoformat()}
+            save()
             state["datasets"][name] = api.request("POST", "/api/v1/dataset/", {"database": database_id, **dataset})["id"]
+            state.pop("pending_dataset", None)
             save()
         ident = state["datasets"][name]
         detail = api.request("GET", f"/api/v1/dataset/{ident}")["result"]

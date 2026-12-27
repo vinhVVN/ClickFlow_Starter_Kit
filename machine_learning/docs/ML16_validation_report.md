@@ -1,5 +1,15 @@
 # Báo cáo ML16 — Kiểm thử cuối và xác minh chỉ số ML
 
+## Cập nhật 27/12/2026 — bộ nghiệm thu ML15–ML16
+
+- Module hiện hành là `machine_learning/validation.py`; bổ sung chặn NULL/NaN/Infinity, session trùng, metadata/threshold sai, thiếu prediction và stale score.
+- `machine_learning/jobs/verify_ml16.py` audit read-only trên Delta versions đã pin, kiểm tra artifact f14/RF, prefix/split/label từ Silver, SQL confusion matrix và metric cùng training feature version. Thiếu lineage/retry evidence trả BLOCKED (exit 2), lỗi thực trả FAIL (exit 1).
+- `machine_learning/jobs/run_ml16_fixtures.py` chạy oracle T11/T12 và Delta MERGE/view retry/freshness trong namespace `_smoke` riêng, dùng được trên YARN.
+- [Runbook](../../dashboard/ML15_ML16_RUNBOOK.md) mô tả lệnh đầy đủ, expected và cách thu evidence. [Kết quả phiên 27/12](../../results/ml15_ml16/README.md) phân biệt kết quả local với cluster.
+- Người dùng xác nhận chạy cluster trong VM Master. Workspace hiện tại là máy host; chưa có đường kết nối VM được xác định, chưa triển khai Superset hoặc nghiệm thu dữ liệu thật từ phiên này.
+
+Phần dưới là hồ sơ lịch sử ngày 21/12, không phải trạng thái nghiệm thu mới.
+
 **Ngày báo cáo:** 21/12/2026  
 **Phạm vi:** EPP v4 Cosmetics, production T=5  
 **Mục tiêu:** chặn leakage, sai feature, sai model version và prediction không hợp lệ trước khi nghiệm thu ML.
