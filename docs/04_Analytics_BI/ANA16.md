@@ -1,5 +1,39 @@
 # ANA16 · Kiểm tra phiên và công bố KPI
 
+## Chạy lại T07–T10 trên YARN
+
+Ứng dụng `application_1797995394702_0052` chạy ngày 27/12/2026. [Kết quả YARN và ba lần đọc SQL Lab](../../results/ana16/yarn-acceptance.json) dùng 10 sự kiện mẫu và 1 sự kiện E11. Bộ thử gọi cùng hàm run_ana12 của pipeline, không sử dụng bản sao dữ liệu người dùng.
+
+| Ca | Điều kiện | Kết quả |
+|---|---|---|
+| T07 | Cùng user 1 và phiên s1 ở hai nguồn | Hai khóa riêng, tổng cộng 4 phiên và 5 cặp |
+| T08 | Thứ tự nghiêm ngặt, khác sản phẩm, trùng timestamp | 4 → 3 → 1, loại sai sản phẩm và các bước bằng giờ |
+| T09 | E11 cập nhật S2, thử lại cùng batch | 4 → 3 → 2, giỏ chưa mua từ 2/3 xuống 1/3. 9 bảng không trùng khóa, khớp toàn bộ khi retry và khớp nghiệp vụ khi dựng lại |
+| T10 | Gây lỗi điều phối sau khi ghi đủ 6 bảng, trước đổi con trỏ | Cả 6 view giữ bản cũ sau lỗi và sau khi thử lại. Chuyển con trỏ riêng xong, 6 view cùng khớp bản mới |
+
+### Tái lập
+
+Từ thư mục gốc trên máy đã cấu hình Spark 3.5.7, Delta 3.3.0, Python 3.11 và YARN client, dùng cấu hình của TV1. Lần đo dùng driver 1536m, 2 executor 1024m với 1 lõi mỗi executor. Bản TV3 cũ dùng driver 512m nên cần đối chiếu cấu hình triển khai trước khi chạy. Spark tạo catalog in-memory và chọn mới đường dẫn `/user/clickflow/tv3-qa/<uuid>`. Không gọi enableHiveSupport và không cho phép chỉ định đường dẫn HDFS đích tùy ý.
+
+```bash
+export CLICKFLOW_DRIVER_HOST="$(tailscale ip -4)"
+set -o pipefail
+python3 scripts/submit.py cluster scripts/verify_tv3_yarn.py --batch-id tv3_qa_27 2>&1 | tee tv3-yarn.log
+```
+
+Chờ dòng `PASS TV3 YARN T07-T10 complete`, mã thoát 0 và YARN SUCCEEDED. Để quan sát độc lập qua SQL Lab, lấy đường dẫn từ dòng TV3_QA và thay cả hai vị trí ROOT trong câu sau. Đọc sau khi xuất hiện các dòng coordinator failure, Retry identical và T10 BI smoke. Đây là phép đọc theo con trỏ của vùng thử, không thay dataset hoặc kết nối dashboard thật.
+
+```sql
+SELECT p.run_id, SUM(f.viewed_pairs) AS viewed,
+       SUM(f.cart_after_view_pairs) AS cart, SUM(f.purchased_after_cart_pairs) AS bought
+FROM delta.`ROOT/tables/gold/publish_state` p
+JOIN delta.`ROOT/tables/gold/funnel_daily` f ON p.run_id = f.run_id
+WHERE p.stream_name = 'business'
+GROUP BY p.run_id
+```
+
+Spark History có thể thiếu sự kiện do hàng đợi ghi eventLog bị quá tải. Trong lúc đóng ứng dụng sau khi kiểm thử xong, driver cũng ghi cảnh báo heartbeat của các executor đã dừng. Đối chiếu thêm kết quả driver, YARN và SQL Lab trong gói bàn giao. Ba lần đọc đã trả về 4/3/1, 4/3/1 và 4/3/2. Mỗi lần đều có hai mã snapshot trong bảng gốc. Bài thử tạo ngoại lệ ở bước điều phối, không dừng dịch vụ dùng chung. Để xem dashboard thật, thực hiện riêng [kiểm tra Gold](../../dashboard/ana16_gold_qa.sql).
+
 ## Đối soát cụm ngày 27/12/2026
 
 [SQL Lab](../../dashboard/ana16_gold_qa.sql) trả về 150 ngày, 8.210.066 cặp xem, 912.440 thêm sau xem và 139.830 mua sau cả hai bước. Con trỏ business v3 khớp sáu view. Truy vấn lịch sử qua Delta với con trỏ v2 trả về 149 ngày và 138.754 cặp mua đúng thứ tự. Bản v3 thêm 1.076 cặp. Đây là so sánh hai phiên bản đã công bố.
@@ -37,7 +71,7 @@ Ngày 24/12/2026, TV3 kiểm tra dữ liệu mẫu bằng Spark 3.5.7, Delta 3.3
 | T09 | E11 cập nhật S2, retry không đổi | PASS, 4/3/2, bỏ giỏ từ 2/3 xuống 1/3, 9 bảng khớp full khi bỏ cột theo dõi batch |
 | T10 | Giữ bản cũ đến khi đổi con trỏ | PASS trên Delta tạm, 6 view giữ bản cũ trước và sau retry, cùng chuyển sang bản mới khi cập nhật con trỏ thử |
 
-[104 dòng kiểm tra đạt](../../results/ana16/fixture-ana16.txt) gồm các bước kiểm tra lặp lại. T10 mô phỏng ngắt trước publish bằng cách để nguyên con trỏ, không ngắt dịch vụ. Còn kiểm thử cụm cùng TV2 và đối soát SQL Lab, bộ lọc, làm mới trên Superset sau khi công bố.
+[104 dòng kiểm tra đạt](../../results/ana16/fixture-ana16.txt) gồm các bước kiểm tra lặp lại. T10 mô phỏng ngắt trước publish bằng cách để nguyên con trỏ, không ngắt dịch vụ. Xem phần nghiệm thu ngày 27/12 ở đầu tài liệu để có kết quả trên cụm.
 
 ## Lệnh tái lập
 
