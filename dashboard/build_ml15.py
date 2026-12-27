@@ -134,12 +134,13 @@ def native_filters(spec, datasets, charts):
 
 
 class SupersetAPI:
-    def __init__(self, url, username, password):
+    def __init__(self, url, username, password, timeout=180):
         import requests
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
             raise ValueError("URL phải là HTTP(S), không chứa credentials")
         self.url = url.rstrip("/")
+        self.timeout = int(timeout)
         self.session = requests.Session()
         self.session.trust_env = False  # Private cluster; do not send credentials via an ambient proxy.
         data = self.request("POST", "/api/v1/security/login", {
@@ -153,7 +154,7 @@ class SupersetAPI:
         endpoint = path.split('?')[0]
         print(f"Superset {method} {endpoint}", flush=True)
         try:
-            response = self.session.request(method, self.url + path, json=body, timeout=(10, 180),
+            response = self.session.request(method, self.url + path, json=body, timeout=(10, self.timeout),
                                             allow_redirects=False)
         except requests.exceptions.Timeout:
             raise RuntimeError(
@@ -254,6 +255,7 @@ def main():
     parser.add_argument("--url")
     parser.add_argument("--database-id", type=int)
     parser.add_argument("--username")
+    parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--output", type=Path, default=ROOT / "results/ml15_ml16/dashboard")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -264,7 +266,7 @@ def main():
         return 0
     if not args.url or not args.database_id or not args.username:
         parser.error("--apply yêu cầu --url, --database-id và --username")
-    api = SupersetAPI(args.url, args.username, getpass.getpass("Superset password (not saved): "))
+    api = SupersetAPI(args.url, args.username, getpass.getpass("Superset password (not saved): "), timeout=args.timeout)
     state = apply_spec(api, spec, args.database_id, args.output / "deployment.json")
     print(state["status"] + " " + state["dashboard_url"])
     return 0
