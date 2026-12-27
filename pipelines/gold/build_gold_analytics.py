@@ -92,22 +92,25 @@ def stage_business(spark, batch, *, config):
     return _stage(spark, batch, config, full=True)
 
 
-def run_ana12(spark, batch, *, config):
+def run_ana12(spark, batch, *, config, route_batches=None, checked_tables=None):
     """Single-writer Silver refresh and business staging. TV2 owns publication."""
     validate_config(config)
-    return _stage(spark, batch, config, full=True, incremental=True)
+    return _stage(spark, batch, config, full=True, incremental=True,
+                  route_batches=route_batches, checked_tables=checked_tables)
 
 
-def _stage(spark, batch, config, *, full, incremental=False):
+def _stage(spark, batch, config, *, full, incremental=False,
+           route_batches=None, checked_tables=None):
     tables = (SESSIONS, PRODUCTS, PAIRS, "gold.publish_state", DAILY, CATEGORY, CART)
     if full:
         tables += ("silver.fact_events", PERFORMANCE, JOURNEY, HOURLY)
-    guard(spark, batch, config, tables)
+    guard(spark, batch, config, tables, checked_tables=checked_tables)
     require_empty(spark.table("gold.publish_state").where(
         (C("stream_name") == "business") & (C("run_id") == batch)), "Published run is immutable")
     if incremental:
         from pipelines.sessions.build_sessions import build_sessions
-        silver = build_sessions(spark, batch, config=config, incremental=True)
+        silver = build_sessions(spark, batch, config=config, incremental=True,
+                                route_batches=route_batches, checked_tables=checked_tables)
         print("ANA12 Silver candidates", silver, flush=True)
     else:
         for name in (SESSIONS, PRODUCTS, PAIRS):
@@ -141,14 +144,26 @@ def _stage(spark, batch, config, *, full, incremental=False):
             keys[JOURNEY] = ["source_id", "from_event", "to_event"]
             keys[HOURLY] = ["source_id", "event_date", "hour_of_day", "event_type"]
         for name, frame in outputs.items():
+            if route_batches is not None:
+                # Only for ETL12B fast business: unpublished staging is audited
+                # by audit_gold after write; keep schema guard before any write.
+                if frame.dtypes != spark.table(name).dtypes:
+                    raise ValueError(f"Contract mismatch {name}: {frame.dtypes}")
+                continue
             check_frame(spark, name, frame, ["run_id", *keys[name]])
             if name in (DAILY, CATEGORY, PERFORMANCE):
                 require_empty(frame.where("viewed_pairs < cart_after_view_pairs OR "
                                           "cart_after_view_pairs < purchased_after_cart_pairs"), "Funnel inversion")
         for name, frame in outputs.items():
+            from time import monotonic
+            started = monotonic()
+            if route_batches is not None:
+                print("ANA12_FAST_GOLD_START " + name, flush=True)
             location = spark.sql(f"DESCRIBE DETAIL {name}").first().location
             (frame.write.format("delta").mode("overwrite")
              .option("replaceWhere", f"run_id = '{batch}'").save(location))
+            if route_batches is not None:
+                print(f"ANA12_FAST_GOLD_DONE {name} seconds={monotonic()-started:.1f}", flush=True)
         return dict(run_id=batch, finalized_pairs=base.count(), staged=list(outputs), published=False)
     finally:
         for frame in reversed(cached):

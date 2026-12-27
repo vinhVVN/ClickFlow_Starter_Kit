@@ -1,6 +1,7 @@
 """ETL12-B candidate, manual and paused. Do not deploy while other writers run."""
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -14,8 +15,9 @@ ROOT = Path(os.environ.get("CF_PROJECT_ROOT", "/home/clickflow/ClickFlow_Starter
 POOL = "clickflow_writer"
 
 
-def _invoke(step, day, route=None):
+def _invoke(step, day, route=None, fast_ana12=False):
     env = os.environ.copy()
+    env["CLICKFLOW_ANA12_FAST_V2"] = "1" if step == "business" and fast_ana12 else "0"
     if route is not None:
         env["CLICKFLOW_ETL12B_CONTEXT"] = json.dumps(route, sort_keys=True)
     # Existing runtime environment contains Hadoop, Spark, Python and master settings.
@@ -26,8 +28,19 @@ def _invoke(step, day, route=None):
                'test -n "$CLICKFLOW_DRIVER_HOST"; '
                'exec "$CF_SPARK_PYTHON" -m orchestration.etl12b_runner "$@"',
                "etl12b", step, "--day", day]
-    return subprocess.run(command, cwd=ROOT, env=env, text=True, check=True,
-                          stdout=subprocess.PIPE if step == "discover" else None)
+    if step != "business":
+        return subprocess.run(command, cwd=ROOT, env=env, text=True, check=True,
+                              stdout=subprocess.PIPE if step == "discover" else None)
+    # Stream child logs through Airflow (do not read the inherited driver pipe).
+    log = logging.getLogger(__name__)
+    with subprocess.Popen(command, cwd=ROOT, env=env, text=True, errors="replace",
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          bufsize=1) as process:
+        for line in process.stdout:
+            log.info("%s", line.rstrip())
+        rc = process.wait()
+        if rc:
+            raise subprocess.CalledProcessError(rc, command)
 
 
 def discover(**ctx):
@@ -51,7 +64,10 @@ def run_step(step, **ctx):
     route = ctx["ti"].xcom_pull(task_ids="discover_approved_day", key="route")
     if not route or not ctx["params"]["exclusive_window"]:
         raise RuntimeError("Missing approved route or exclusive window")
-    _invoke(step, ctx["params"]["day"], route)
+    if step == "business" and ctx["params"].get("fast_ana12", False):
+        _invoke(step, ctx["params"]["day"], route, fast_ana12=True)
+    else:
+        _invoke(step, ctx["params"]["day"], route)
 
 
 def choose_route(**ctx):
@@ -78,6 +94,7 @@ with DAG(
         "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27", "REPLAY"]),
         "exclusive_window": Param(False, type="boolean"),
         "run_ml": Param(False, type="boolean"),
+        "fast_ana12": Param(False, type="boolean"),
     },
     tags=["clickflow", "etl12b", "integration"],
 ) as dag:

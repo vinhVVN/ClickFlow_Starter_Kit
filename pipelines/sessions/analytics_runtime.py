@@ -19,7 +19,7 @@ def validate_config(config):
     raise ValueError("Expected local Spark or YARN client with HDFS")
 
 
-def guard(spark, batch, config, tables):
+def guard(spark, batch, config, tables, *, checked_tables=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", batch):
         raise ValueError("Invalid batch ID")
     if spark.conf.get("spark.sql.session.timeZone") != "UTC":
@@ -37,7 +37,12 @@ def guard(spark, batch, config, tables):
         raise ValueError("YARN client deployment required")
     root = config["storage"]["root"].rstrip("/")
     for name in tables:
-        detail = spark.sql("DESCRIBE DETAIL " + name).first()
         expected = root + "/tables/" + name.replace(".", "/")
+        key = (name, expected)
+        if checked_tables is not None and key in checked_tables:
+            continue
+        detail = spark.sql("DESCRIBE DETAIL " + name).first()
         if detail.format != "delta" or qualified(spark, detail.location) != qualified(spark, expected):
             raise ValueError("Wrong Delta location or format: " + name)
+        if checked_tables is not None:
+            checked_tables.add(key)

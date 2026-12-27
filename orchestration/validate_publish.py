@@ -176,14 +176,21 @@ def business(spark, cfg, ctx, batch):
     from pipelines.sessions.analytics_runtime import guard
     from pipelines.gold.build_gold_analytics import run_ana12
 
+    fast = os.environ.get("CLICKFLOW_ANA12_FAST_V2") == "1"
+    checked_tables = set() if fast else None
     guard(spark, batch, cfg, [EVENTS, PROGRESS, MANIFEST, POINTER,
-                              "silver.quarantine_events", *("gold." + n for n in KEYS)])
+                              "silver.quarantine_events", *("gold." + n for n in KEYS)],
+          checked_tables=checked_tables)
     stable = versions(spark, (EVENTS, PROGRESS, MANIFEST))
     total = verify_route(spark, ctx, batch)
     current = pointer(spark)
     action = pointer_action(current, batch, ctx["previous_batches"])
     if action == "ADVANCE":
-        print("ETL12B_ANA12 " + json.dumps(run_ana12(spark, batch, config=cfg)), flush=True)
+        route_batches = tuple(ctx["marker"]["batches"]) if fast else None
+        print("ETL12B_ANA12_MODE " + ("FAST_V2" if fast else "LEGACY"), flush=True)
+        print("ETL12B_ANA12 " + json.dumps(run_ana12(
+            spark, batch, config=cfg, route_batches=route_batches,
+            checked_tables=checked_tables)), flush=True)
     else:
         print("ETL12B_ANA12_SKIP: snapshot already published", flush=True)
 
