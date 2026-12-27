@@ -21,7 +21,13 @@ def check(ok, message):
     print("PASS", message, flush=True)
 
 
-def verify(s, tmp, *, full=False, incremental=False):
+def verify(s, tmp, *, full=False, incremental=False, yarn_fixture=None):
+    if yarn_fixture is not None:
+        if not (full and incremental):
+            raise ValueError("YARN fixture requires the entire incremental suite")
+        yarn_fixture.check_isolation(s, fresh=True)
+    elif not s.sparkContext.master.startswith("local["):
+        raise RuntimeError("Distributed tests require the isolated YARN fixture")
     gold = [DAILY, CATEGORY, CART]
     stage = stage_ana07_08
     if full:
@@ -31,11 +37,11 @@ def verify(s, tmp, *, full=False, incremental=False):
         stage = stage_business
         for module in (verify_ana09, verify_ana10, verify_ana11):
             module.verify(s)
-    config = load_config(ROOT/"configs/local.yaml")
-    config["storage"]["root"] = tmp.as_uri()
+    config = load_config(ROOT/"configs/local.yaml") if yarn_fixture is None else yarn_fixture.config
+    config["storage"]["root"] = tmp.as_uri() if yarn_fixture is None else yarn_fixture.root
     spec = json.loads((ROOT/"contracts/tables.json").read_text())["tables"]
     ddl = (ROOT/"contracts/create_tables.sql").read_text()
-    for stmt in ddl.replace("${ROOT}", tmp.as_uri()).split(";"):
+    for stmt in ddl.replace("${ROOT}", config["storage"]["root"]).split(";"):
         if stmt.strip():
             s.sql(stmt)
     owned = [k for k,v in spec.items() if v["owner"] == "TV3"]
@@ -50,13 +56,19 @@ def verify(s, tmp, *, full=False, incremental=False):
     rows = sample["rows"]
     # JSON strings preserve identifiers and decimals until Spark casts them to the contract.
     def frame(data):
-        path = tmp / "fixture.json"
-        path.write_text(json.dumps(data))
-        return s.read.option("multiLine",True).json(str(path)).select(*[
+        if yarn_fixture is None:
+            path = tmp / "fixture.json"
+            path.write_text(json.dumps(data))
+            raw = s.read.option("multiLine",True).json(str(path))
+        else:
+            raw = s.read.json(s.sparkContext.parallelize([json.dumps(r) for r in data], 1))
+        return raw.select(*[
             F.col(c["name"]).cast(c["type"]).alias(c["name"]) for c in spec["silver.fact_events"]["columns"]])
 
     def insert(df, name):
         df.write.mode("append").insertInto("silver."+name)
+        if yarn_fixture is not None:
+            yarn_fixture.register_batches(s)
 
     insert(frame(rows), "fact_events")
     s.sql("""INSERT INTO silver.source_progress SELECT source_id, timestamp'2019-10-03 00:00:00',
@@ -152,7 +164,9 @@ def verify(s, tmp, *, full=False, incremental=False):
     if incremental:
         # Simulate a coordinator interruption after staging but before publication.
         # Never execute these pointer writes against a persistent/shared catalog.
-        if (not s.sparkContext.master.startswith("local[") or
+        if yarn_fixture is not None:
+            yarn_fixture.interrupt_before_publish(s, original)
+        elif (not s.sparkContext.master.startswith("local[") or
                 s.conf.get("spark.sql.catalogImplementation") != "in-memory" or
                 Path(s.sql("DESCRIBE DETAIL gold.publish_state").first().location
                      .removeprefix("file:")).resolve() != (tmp/"tables/gold/publish_state").resolve()):
@@ -200,6 +214,8 @@ def verify(s, tmp, *, full=False, incremental=False):
         check([x.asDict() for x in df.collect()]==expected, name+" S2 affected history equals full rebuild")
     if incremental:
         # Stand in for TV2 only inside the disposable Delta test database.
+        if yarn_fixture is not None:
+            yarn_fixture.check_isolation(s)
         s.sql("""UPDATE gold.publish_state SET run_id='late_test', published_at=current_timestamp()
                  WHERE stream_name='business'""")
         visible_snapshot(changed, "all six views after pointer switch")
