@@ -1,0 +1,769 @@
+diff --git a/orchestration/dags/clickflow_master_dag.py b/orchestration/dags/clickflow_master_dag.py
+index f11013b..9a787ce 100644
+--- a/orchestration/dags/clickflow_master_dag.py
++++ b/orchestration/dags/clickflow_master_dag.py
+@@ -7,7 +7,8 @@ import subprocess
+ 
+ from airflow import DAG
+ from airflow.models.param import Param
+-from airflow.operators.python import PythonOperator, ShortCircuitOperator
++from airflow.operators.python import PythonOperator, ShortCircuitOperator, BranchPythonOperator
++from airflow.utils.trigger_rule import TriggerRule
+ 
+ ROOT = Path(os.environ.get("CF_PROJECT_ROOT", "/home/clickflow/ClickFlow_Starter_Kit"))
+ POOL = "clickflow_writer"
+@@ -53,6 +54,13 @@ def run_step(step, **ctx):
+     _invoke(step, ctx["params"]["day"], route)
+ 
+ 
++def choose_route(**ctx):
++    route = ctx["ti"].xcom_pull(task_ids="discover_approved_day", key="route")
++    if not route or route["day"] != ctx["params"]["day"]:
++        raise RuntimeError("Missing matching route")
++    return "kafka_producer" if route["day"] == "REPLAY" else "bronze_to_silver"
++
++
+ def ml_enabled(**ctx):
+     if not ctx["params"]["run_ml"]:
+         print("ETL12B_ML_NOT_REQUESTED: business only, not full end-to-end PASS")
+@@ -67,7 +75,7 @@ with DAG(
+     is_paused_upon_creation=True,
+     default_args={"retries": 0},
+     params={
+-        "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27"]),
++        "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27", "REPLAY"]),
+         "exclusive_window": Param(False, type="boolean"),
+         "run_ml": Param(False, type="boolean"),
+     },
+@@ -76,9 +84,20 @@ with DAG(
+     start = ShortCircuitOperator(task_id="discover_approved_day", python_callable=discover, pool=POOL)
+     ingest = PythonOperator(task_id="bronze_to_silver", python_callable=run_step,
+                             op_kwargs={"step": "ingest"}, pool=POOL, do_xcom_push=False)
++    branch = BranchPythonOperator(task_id="choose_ingestion", python_callable=choose_route, pool=POOL)
++    producer = PythonOperator(task_id="kafka_producer", python_callable=run_step,
++                              op_kwargs={"step": "produce"}, pool=POOL, do_xcom_push=False)
++    consumer = PythonOperator(task_id="kafka_to_bronze", python_callable=run_step,
++                              op_kwargs={"step": "consume"}, pool=POOL, do_xcom_push=False)
++    replay_silver = PythonOperator(task_id="replay_bronze_to_silver", python_callable=run_step,
++                                   op_kwargs={"step": "replay_silver"}, pool=POOL, do_xcom_push=False)
+     business = PythonOperator(task_id="session_gold_validate_publish", python_callable=run_step,
+-                              op_kwargs={"step": "business"}, pool=POOL, do_xcom_push=False)
++                              op_kwargs={"step": "business"}, pool=POOL, do_xcom_push=False,
++                              trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
+     ml_gate = ShortCircuitOperator(task_id="ml_authorized", python_callable=ml_enabled, pool=POOL)
+     ml = PythonOperator(task_id="features_and_active_model_prediction", python_callable=run_step,
+                         op_kwargs={"step": "ml"}, pool=POOL, do_xcom_push=False)
+-    start >> ingest >> business >> ml_gate >> ml
++    start >> branch
++    branch >> ingest >> business
++    branch >> producer >> consumer >> replay_silver >> business
++    business >> ml_gate >> ml
+diff --git a/orchestration/discover_batch.py b/orchestration/discover_batch.py
+index 063b228..eee6e85 100644
+--- a/orchestration/discover_batch.py
++++ b/orchestration/discover_batch.py
+@@ -1,4 +1,4 @@
+-"""ETL12-B: select exactly one approved Cosmetics incremental day; never Replay."""
++"""ETL12-B: select exactly one approved incremental day or the gated Kafka replay."""
+ from __future__ import annotations
+ 
+ import json
+@@ -8,13 +8,21 @@ from pathlib import Path
+ ROOT = Path(__file__).resolve().parents[1]
+ DAYS = ("2020-02-25", "2020-02-26", "2020-02-27")
+ NEXT_DAYS = DAYS[1:]
++REPLAY = "REPLAY"
++REPLAY_DAYS = ("2020-02-28", "2020-02-29")
++REPLAY_COUNT = 273086
++REPLAY_RELEASE = "RELEASE_FEB_REPLAY"
++CHOICES = ("HOLD", *NEXT_DAYS, REPLAY)
+ BID = re.compile(r"b_[0-9a-f]{64}\Z")
+ 
+ 
+ def validate_ready(marker, day):
+-    expected = "feb_incremental_" + day[-2:]
+-    if (marker.get("route") != expected or marker.get("mode") != "incremental"
+-            or marker.get("range") != [day, day]):
++    replay = day == REPLAY
++    expected = "feb_replay" if replay else "feb_incremental_" + day[-2:]
++    mode = "replay" if replay else "incremental"
++    dates = list(REPLAY_DAYS) if replay else [day, day]
++    if (not isinstance(marker, dict) or marker.get("route") != expected or marker.get("mode") != mode
++            or marker.get("range") != dates):
+         raise ValueError("Ready marker does not match approved route")
+     if not re.fullmatch(r"[0-9a-f]{64}", marker.get("source_file_id") or ""):
+         raise ValueError("Missing/invalid raw file identity")
+@@ -26,6 +34,8 @@ def validate_ready(marker, day):
+         raise ValueError("Invalid batch mapping")
+     if marker.get("anchor") not in batches or sum(batches.values()) != marker.get("records"):
+         raise ValueError("Invalid route anchor or record count")
++    if replay and marker["records"] != REPLAY_COUNT:
++        raise ValueError("Replay reservation must match 273086 events")
+     return marker
+ 
+ 
+@@ -50,7 +60,57 @@ def select_route(day, gate, read_ready, read_done, read_audit):
+             "bronze_silver_done": done is not None}
+ 
+ 
++def select_replay(gate, read_ready, read_done, read_audit):
++    """No HDFS IO under HOLD. All three incremental days must be complete."""
++    if gate in ("", "HOLD"):
++        return None
++    if gate != REPLAY_RELEASE:
++        raise ValueError("Invalid replay release")
++    for scope in ("historical", "incremental"):
++        if read_audit(scope) != {"status": "PASS", "scope": scope}:
++            raise RuntimeError(scope + " audit not PASS")
++    prior = None
++    for day in DAYS:
++        prior = validate_ready(read_ready(day), day)
++        if read_done(day) != prior:
++            raise RuntimeError("Incremental route incomplete: " + day)
++    marker = validate_ready(read_ready(REPLAY), REPLAY)
++    done = read_done(REPLAY)
++    if done is not None and done != marker:
++        raise RuntimeError("Replay ready/done marker mismatch")
++    return {"day": REPLAY, "marker": marker, "previous_batches": sorted(prior["batches"]),
++            "bronze_silver_done": done is not None}
++
++
++def load_replay_context(require_done=False):
++    gate = ROOT / "runtime" / "etl14_replay_release.txt"
++    release = gate.read_text().strip() if gate.is_file() else "HOLD"
++    if release in ("", "HOLD"):
++        return None
++    if release != REPLAY_RELEASE:
++        raise ValueError("Invalid replay release")
++    from orchestration import phase3_cosmetics as phase3
++    ready, done, _, audit = phase3.paths(phase3.root_uri())
++
++    def uri(base, d):
++        return base + ("/feb_replay.json" if d == REPLAY else "/feb_incremental_" + d[-2:] + ".json")
++
++    def read_done(d):
++        p = uri(done, d)
++        return phase3.read_json(p) if phase3.exists(p) else None
++
++    context = select_replay(release, lambda d: phase3.read_json(uri(ready, d)), read_done,
++                            lambda scope: phase3.read_json(audit + "/" + scope + ".json"))
++    if require_done and not context["bronze_silver_done"]:
++        raise RuntimeError("Replay not fully committed to Silver")
++    return context
++
++
+ def load_context(day, require_done=False):
++    if day == REPLAY:
++        return load_replay_context(require_done)
++    if day == "HOLD":
++        return None
+     from orchestration import phase3_cosmetics as phase3
+ 
+     gate = ROOT / "runtime" / "etl10_release_through.txt"
+@@ -87,7 +147,7 @@ def same_route(expected, actual):
+ def main():
+     import argparse
+     p = argparse.ArgumentParser()
+-    p.add_argument("--day", required=True, choices=("HOLD", *NEXT_DAYS))
++    p.add_argument("--day", required=True, choices=CHOICES)
+     args = p.parse_args()
+     context = load_context(args.day)
+     print("ETL12B_DISCOVER " + json.dumps(context, sort_keys=True), flush=True)
+diff --git a/orchestration/etl12b_runner.py b/orchestration/etl12b_runner.py
+index 96d72db..b8dda81 100644
+--- a/orchestration/etl12b_runner.py
++++ b/orchestration/etl12b_runner.py
+@@ -8,13 +8,13 @@ import os
+ import subprocess
+ import sys
+ 
+-from orchestration.discover_batch import ROOT, load_context, same_route
++from orchestration.discover_batch import ROOT, CHOICES, REPLAY, load_context, same_route
+ 
+ 
+ def main():
+     parser = argparse.ArgumentParser()
+-    parser.add_argument("step", choices=("discover", "ingest", "business", "ml"))
+-    parser.add_argument("--day", required=True, choices=("HOLD", "2020-02-26", "2020-02-27"))
++    parser.add_argument("step", choices=("discover", "ingest", "produce", "consume", "replay_silver", "business", "ml"))
++    parser.add_argument("--day", required=True, choices=CHOICES)
+     args = parser.parse_args()
+     if args.step == "discover":
+         context = load_context(args.day)
+@@ -29,8 +29,15 @@ def main():
+     with (ROOT / "runtime" / "phase3_writer.lock").open("a") as lock:
+         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+         actual = same_route(expected, load_context(args.day))
++        if args.step in ("produce", "consume", "replay_silver"):
++            from orchestration.replay_route import run_replay
++            run_replay(args.step, expected, actual)
++            return
+         if args.step == "ingest":
+-            if not actual["bronze_silver_done"]:
++            if args.day == REPLAY:
++                raise RuntimeError("Replay must pass Kafka producer and consumer")
++            # Day 27 may already be committed but its incremental audit interrupted.
++            if not actual["bronze_silver_done"] or args.day == "2020-02-27":
+                 from orchestration import phase3_cosmetics as phase3
+                 # Existing release-gated entrypoint, exactly one route per call.
+                 phase3.next_incremental(phase3.plan(), phase3.root_uri())
+diff --git a/orchestration/replay_route.py b/orchestration/replay_route.py
+new file mode 100644
+index 0000000..47384bc
+--- /dev/null
++++ b/orchestration/replay_route.py
+@@ -0,0 +1,173 @@
++"""Replay receipts and guarded Kafka subprocesses. No data access on import."""
++from __future__ import annotations
++
++import json
++import os
++import subprocess
++import sys
++from datetime import date
++
++from orchestration.discover_batch import ROOT, REPLAY, REPLAY_COUNT, load_context, same_route
++
++
++def expected_scope(cfg):
++    root = cfg["storage"]["root"].rstrip("/")
++    return {"scope": "feb_replay", "topic": cfg["kafka"]["topic"] + ".replay.feb2020",
++            "checkpoint": root + "/checkpoints/replay/feb2020/stream",
++            "target": root + "/tables/bronze/events"}
++
++
++def require(ok, message):
++    if not ok:
++        raise RuntimeError(message)
++
++
++def check_ack(report, scope):
++    require(isinstance(report, dict) and report.get("scope") == scope["scope"]
++            and report.get("topic") == scope["topic"] and report.get("phase") == "all"
++            and report.get("sent") == report.get("acked") == REPLAY_COUNT,
++            "Replay ACK scope/count mismatch")
++    offsets = report.get("offset_ranges_inclusive")
++    require(isinstance(offsets, dict) and bool(offsets), "Missing Kafka offsets")
++    require(all(k.isdigit() and isinstance(v, list) and len(v) == 2
++                and all(type(x) is int for x in v) and 0 <= v[0] <= v[1]
++                for k, v in offsets.items()), "Invalid Kafka offsets")
++    # Inclusive ranges may contain gaps or retried messages. ACK count is
++    # authoritative for this producer invocation, not the range width.
++    require(sum(v[1]-v[0]+1 for v in offsets.values()) >= REPLAY_COUNT,
++            "Kafka offset ranges cannot cover acknowledged events")
++    return report
++
++
++def check_bronze(report, scope):
++    require(isinstance(report, dict) and all(report.get(k) == v for k, v in scope.items())
++            and report.get("after") == report.get("unique") == report.get("expected_total") == REPLAY_COUNT
++            and report.get("manifest_committed") is True and bool(report.get("spark_app_id")),
++            "Replay Bronze reconciliation mismatch")
++    require(all(type(report.get(k)) is int and report[k] >= 0 for k in ("before", "inserted", "input"))
++            and report["before"] + report["inserted"] == REPLAY_COUNT
++            and report["inserted"] <= report["input"], "Invalid Bronze reconciliation counts")
++    return report
++
++
++def check_silver(report, marker):
++    require(isinstance(report, dict) and report.get("range") == marker["range"]
++            and report.get("input") == marker["records"] == REPLAY_COUNT
++            and all(type(report.get(k)) is int and report[k] >= 0 for k in
++                    ("valid", "rejected", "fact_inserted"))
++            and report["valid"] + report["rejected"] == REPLAY_COUNT
++            and report["fact_inserted"] <= report["valid"]
++            and report.get("coverage") == ["2019-10-01", "2020-03-01"]
++            and bool(report.get("spark_app_id")), "Replay Silver reconciliation mismatch")
++    return report
++
++
++def pending_batches(ds, rows):
++    """Exact metadata and state; cannot accidentally call bulk_bronze."""
++    from common.bronze import IMMUTABLE
++    READY = ("SILVER_READY", "PUBLISHED")
++    lookup = {r["batch_id"]: r for r in rows}
++    require(len(rows) == len(lookup) == len(ds) and
++            set(lookup) == {d["batch_id"] for d in ds}, "Missing/duplicate replay manifest")
++    pending = []
++    for d in ds:
++        r = lookup[d["batch_id"]]
++        require(all(r[k] == (date.fromisoformat(d[k]) if k == "event_date" and d[k] else d[k])
++                    for k in IMMUTABLE), "Immutable replay manifest conflict")
++        require(r["status"] in ("BRONZE_READY", *READY), "Kafka has not committed Bronze")
++        if r["status"] == "BRONZE_READY":
++            pending.append(d)
++    return pending
++
++
++def run_report(command, marker, passed=None, env=None):
++    """Stream real child output to Airflow; require both exit zero and explicit evidence."""
++    reports = []
++    pass_count = 0
++    with subprocess.Popen(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
++                          stderr=subprocess.STDOUT, bufsize=1) as proc:
++        for line in proc.stdout:
++            print(line, end="", flush=True)
++            if line.startswith(marker + " "):
++                reports.append(json.loads(line[len(marker)+1:]))
++            if passed and line.strip() == passed:
++                pass_count += 1
++        require(proc.wait() == 0, "Replay child process failed")
++    require(len(reports) == 1 and (not passed or pass_count == 1),
++            "Missing or ambiguous replay completion marker")
++    return reports[0]
++
++
++def run_replay(step, expected, actual):
++    from common.config_loader import load_config
++    from orchestration import phase3_cosmetics as phase3
++
++    require(actual["day"] == REPLAY and step in ("produce", "consume", "replay_silver"),
++            "Wrong route for replay step")
++    cfg = load_config(ROOT / "configs/cluster.yaml")
++    scope = expected_scope(cfg)
++    ready, done, _, _ = phase3.paths(phase3.root_uri())
++    base = ready.rsplit("/", 1)[0] + "/replay"
++    marker = actual["marker"]
++
++    def receipt(name, validator):
++        path = base + "/" + name + ".json"
++        if not phase3.exists(path):
++            return None
++        stored = phase3.read_json(path)
++        require(stored.get("route") == marker, "Replay receipt route changed")
++        return validator(stored.get("report"))
++
++    def save(name, report):
++        same_route(expected, load_context(REPLAY))
++        phase3.put_json_immutable({"route": marker, "report": report}, base + "/" + name + ".json")
++
++    ack = receipt("producer_ack", lambda r: check_ack(r, scope))
++    if step == "produce":
++        if ack is not None:
++            print("REPLAY_PRODUCER_ALREADY_ACKED", flush=True)
++            return
++        require(not actual["bronze_silver_done"], "Replay done without producer receipt")
++        # Read-only preflight: do not send demo events before day 27's Gold is published.
++        env = dict(os.environ, CLICKFLOW_ETL12B_STEP="replay_preflight")
++        preflight = run_report([sys.executable, "scripts/submit.py", "cluster",
++                                 "orchestration/validate_publish.py", "--batch-id", marker["anchor"]],
++                                "REPLAY_PREFLIGHT_RESULT", "REPLAY_PREFLIGHT_PASS", env=env)
++        require(preflight == {"anchor": marker["anchor"], "coverage": "2020-02-28"},
++                "Incorrect replay preflight result")
++        same_route(expected, load_context(REPLAY))
++        report = run_report([sys.executable, "streaming/producer.py", "--config", "configs/cluster.yaml",
++                             "--batch-id", "feb_replay", "--phase", "all"], "ETL13_ACK")
++        save("producer_ack", check_ack(report, scope))
++        return
++
++    require(ack is not None, "Producer ACK receipt required")
++    bronze = receipt("bronze_ready", lambda r: check_bronze(r, scope))
++    if step == "consume":
++        if bronze is not None:
++            print("REPLAY_BRONZE_ALREADY_READY", flush=True)
++            return
++        require(not actual["bronze_silver_done"], "Replay done without Bronze receipt")
++        report = run_report([sys.executable, "scripts/submit.py", "cluster", "--kafka",
++                             "streaming/consumer.py", "--batch-id", "feb_replay"],
++                            "ETL14_RESULT", "ETL14_PASS")
++        save("bronze_ready", check_bronze(report, scope))
++        return
++
++    require(bronze is not None, "Verified Kafka Bronze receipt required")
++    if actual["bronze_silver_done"]:
++        require(receipt("silver_ready", lambda r: check_silver(r, marker)) is not None,
++                "Replay done without Silver receipt")
++        print("REPLAY_SILVER_ALREADY_READY", flush=True)
++        return
++    silver = receipt("silver_ready", lambda r: check_silver(r, marker))
++    if silver is None:
++        report = run_report([sys.executable, "scripts/submit.py", "cluster",
++                             "pipelines/silver_events/replay_to_silver.py", "--batch-id", marker["anchor"]],
++                            "REPLAY_SILVER_RESULT", "REPLAY_SILVER_PASS")
++        save("silver_ready", check_silver(report, marker))
++    # Same immutable completion convention as the batch ingestion routes.
++    same_route(expected, load_context(REPLAY))
++    phase3.put_json_immutable(marker, done + "/feb_replay.json")
++    same_route(expected, load_context(REPLAY, require_done=True))
++    print("ETL12B_SILVER_READY REPLAY", flush=True)
+diff --git a/orchestration/validate_publish.py b/orchestration/validate_publish.py
+index ff5811d..4bd19c2 100644
+--- a/orchestration/validate_publish.py
++++ b/orchestration/validate_publish.py
+@@ -58,7 +58,8 @@ def verify_route(spark, ctx, batch):
+     if batch != m["anchor"]:
+         raise RuntimeError("Batch ID is not the verified route anchor")
+     day = ctx["day"]
+-    end = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
++    lo, hi = m["range"]
++    end = (date.fromisoformat(hi) + timedelta(days=1)).isoformat()
+     progress = spark.table(PROGRESS).select(
+         "source_id",
+         F.date_format("coverage_start", "yyyy-MM-dd HH:mm:ss").alias("start"),
+@@ -75,11 +76,15 @@ def verify_route(spark, ctx, batch):
+         raise RuntimeError("Missing or duplicate route manifest entries")
+     for r in records:
+         if (r.source_id != "cosmetics" or r.source_file_id != m["source_file_id"]
+-                or str(r.event_date) != day or r.ingestion_mode != "incremental"
++                or not lo <= str(r.event_date) <= hi or r.ingestion_mode != m["mode"]
+                 or r.record_count != m["batches"][r.batch_id]
+                 or r.status not in ("SILVER_READY", "PUBLISHED")):
+             raise RuntimeError("Manifest does not match committed route")
+     selected = spark.table(EVENTS).where(F.col("batch_id").isin(bids))
++    if selected.where((F.col("source_id") != "cosmetics") | F.col("source_id").isNull()
++                      | F.col("event_date").isNull() | (F.col("event_date") < lo)
++                      | (F.col("event_date") > hi)).take(1):
++        raise RuntimeError("Silver route contains rows outside approved source/dates")
+     valid = {r.batch_id: r.n for r in selected.groupBy("batch_id")
+              .agg(F.count("*").alias("n")).collect()}
+     rejected = {r.batch_id: r.n for r in spark.table("silver.quarantine_events")
+@@ -96,6 +101,11 @@ def verify_route(spark, ctx, batch):
+                    | (F.col("event_date") >= end)).alias("outside")).first()
+     if all_rows.outside != 0:
+         raise RuntimeError("Silver contains events outside approved full snapshot")
++    if day == "REPLAY":
++        all_rejected = (spark.table("silver.quarantine_events").where("source_id='cosmetics'")
++                        .select("event_id").distinct().count())
++        if all_rows.n + all_rejected != 20692840:
++            raise RuntimeError("Full five-month Silver/quarantine total mismatch")
+     print("ETL12B_ROUTE_RECONCILED " + json.dumps(
+         {"day": day, "valid": sum(valid.values()), "rejected": sum(rejected.values()),
+          "full_silver": all_rows.n}), flush=True)
+@@ -245,6 +255,24 @@ def ml(spark, cfg, ctx, batch):
+         "features": summary["feature_count"], "predictions": rows}), flush=True)
+ 
+ 
++def replay_preflight(spark, cfg, ctx, batch):
++    """Read-only before sending reserved events: require preceding Gold and coverage."""
++    from pyspark.sql import functions as F
++    from pipelines.sessions.analytics_runtime import guard
++    if ctx["day"] != "REPLAY" or batch != ctx["marker"]["anchor"] or ctx["bronze_silver_done"]:
++        raise RuntimeError("Invalid replay preflight context")
++    guard(spark, ctx["previous_batches"][0], cfg, [EVENTS, PROGRESS, MANIFEST, POINTER])
++    if pointer(spark) not in ctx["previous_batches"]:
++        raise RuntimeError("Publish day 27 Gold before opening Replay")
++    rows = spark.table(PROGRESS).where("source_id='cosmetics'").select(
++        F.date_format("coverage_start", "yyyy-MM-dd HH:mm:ss"),
++        F.date_format("complete_through", "yyyy-MM-dd HH:mm:ss")).take(2)
++    if len(rows) != 1 or tuple(rows[0]) != ("2019-10-01 00:00:00", "2020-02-28 00:00:00"):
++        raise RuntimeError("Replay requires complete incremental coverage")
++    print("REPLAY_PREFLIGHT_RESULT " + json.dumps({"anchor": batch, "coverage": "2020-02-28"}), flush=True)
++    print("REPLAY_PREFLIGHT_PASS", flush=True)
++
++
+ def main():
+     from common.config_loader import cli_args, load_config
+     from common.spark_session import get_spark
+@@ -254,13 +282,13 @@ def main():
+     if cfg["mode"] != "cluster":
+         raise RuntimeError("ETL12-B production entrypoint requires cluster config")
+     step = os.environ["CLICKFLOW_ETL12B_STEP"]
+-    if step not in ("business", "ml"):
++    if step not in ("business", "ml", "replay_preflight"):
+         raise RuntimeError("Invalid ETL12-B step")
+     expected = json.loads(os.environ["CLICKFLOW_ETL12B_CONTEXT"])
+-    ctx = same_route(expected, load_context(expected["day"], require_done=True))
++    ctx = same_route(expected, load_context(expected["day"], require_done=step != "replay_preflight"))
+     spark = get_spark(cfg, "clickflow-etl12b-" + step)
+     try:
+-        (business if step == "business" else ml)(spark, cfg, ctx, args.batch_id)
++        {"business": business, "ml": ml, "replay_preflight": replay_preflight}[step](spark, cfg, ctx, args.batch_id)
+     finally:
+         spark.stop()
+ 
+diff --git a/pipelines/silver_events/replay_to_silver.py b/pipelines/silver_events/replay_to_silver.py
+new file mode 100644
+index 0000000..bf6336d
+--- /dev/null
++++ b/pipelines/silver_events/replay_to_silver.py
+@@ -0,0 +1,118 @@
++"""ETL14 → ETL07/08/09: only committed Kafka Bronze; no file-to-Bronze fallback."""
++import json
++import os
++import sys
++from datetime import date
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT))
++
++from common.bronze import assert_contract, require
++from common.config_loader import cli_args, load_config
++from common.spark_session import get_spark
++from orchestration.discover_batch import REPLAY, REPLAY_COUNT, load_context, same_route
++from orchestration.replay_route import check_ack, check_bronze, expected_scope, pending_batches
++from run_range import (EVENTS, MANIFEST, FACT, PROGRESS, QUARANTINE, METRICS, READY,
++                       load_range, reuse_bronze, resume_silver, route_totals, scope,
++                       update_progress, assert_target)
++from clean_events import proven_interval
++
++def verified_receipts(cfg, ctx):
++    from orchestration import phase3_cosmetics as phase3
++    ready, _, _, _ = phase3.paths(phase3.root_uri())
++    base = ready.rsplit("/", 1)[0] + "/replay"
++    target = expected_scope(cfg)
++    for name, check in (("producer_ack", check_ack), ("bronze_ready", check_bronze)):
++        stored = phase3.read_json(base + "/" + name + ".json")
++        require(stored.get("route") == ctx["marker"], "Replay receipt route mismatch")
++        check(stored["report"], target)
++
++
++def coverage(spark):
++    from pyspark.sql import functions as F
++    rows = spark.table(PROGRESS).where("source_id='cosmetics'").select(
++        F.date_format("coverage_start", "yyyy-MM-dd HH:mm:ss"),
++        F.date_format("complete_through", "yyyy-MM-dd HH:mm:ss")).take(2)
++    require(len(rows) == 1 and rows[0][0] == "2019-10-01 00:00:00"
++            and rows[0][1] in ("2020-02-28 00:00:00", "2020-03-01 00:00:00"),
++            "Replay cannot jump coverage or replace another snapshot")
++    return [v[:10] for v in rows[0]]
++
++
++def reconcile(spark, marker, totals):
++    from pyspark.sql import functions as F
++    bids = list(marker["batches"])
++    lo, hi = marker["range"]
++    # Ensure output is the exact partition of Kafka Bronze event IDs, not
++    # just matching totals. This also covers batches skipped on retry.
++    bronze = scope(spark, EVENTS, bids).select("batch_id", "event_id")
++    valid = scope(spark, FACT, bids).select("batch_id", "event_id")
++    rejected = scope(spark, QUARANTINE, bids).select("batch_id", "event_id")
++    output = valid.unionByName(rejected)
++    require(bronze.count() == bronze.select("event_id").distinct().count() == REPLAY_COUNT
++            and valid.count() == totals["valid"] and rejected.count() == totals["rejected"]
++            and not bronze.exceptAll(output).take(1) and not output.exceptAll(bronze).take(1),
++            "Replay Bronze/Silver/quarantine ID reconciliation failed")
++    for table in (MANIFEST, FACT):
++        outside = spark.table(table).where(
++            (F.col("source_id") == "cosmetics") & (F.col("event_date") >= lo)
++            & (F.col("event_date") <= hi) & (F.col("batch_id").isNull() | ~F.col("batch_id").isin(*bids)))
++        require(not outside.take(1), "Unapproved replay batch in " + table)
++
++
++def main():
++    args = cli_args(__doc__)
++    cfg = load_config(args.config)
++    require(cfg["mode"] == "cluster", "Replay requires cluster config")
++    ctx = load_context(REPLAY)
++    require(ctx is not None and args.batch_id == ctx["marker"]["anchor"], "Replay not approved")
++    expected = json.loads(os.environ["CLICKFLOW_ETL12B_CONTEXT"])
++    same_route(expected, ctx)
++    verified_receipts(cfg, ctx)  # verify durable evidence before creating a Spark application
++    marker = ctx["marker"]
++    spark = get_spark(cfg, "clickflow-replay-to-silver")
++    try:
++        spark.sparkContext.setLogLevel("WARN")
++        require(spark.sparkContext.master == "yarn", "Expected YARN")
++        assert_contract(spark, cfg)
++        schemas = json.loads((ROOT / "contracts/tables.json").read_text())["tables"]
++        for table in (FACT, PROGRESS, QUARANTINE, METRICS):
++            assert_target(spark, cfg, table, schemas[table])
++        stage, ds = load_range(spark, cfg, args.batch_id)
++        require(stage["source_id"] == "cosmetics" and stage["mode"] == "replay"
++                and stage["range"] == marker["range"] and stage["source_file_id"] == marker["source_file_id"]
++                and stage["selected_records"] == REPLAY_COUNT
++                and {d["batch_id"]: d["record_count"] for d in ds} == marker["batches"]
++                and {d["event_date"] for d in ds} == set(marker["range"]), "Replay inventory mismatch")
++        rows = [r.asDict() for r in scope(spark, MANIFEST, list(marker["batches"])).collect()]
++        pending = pending_batches(ds, rows)
++        before = coverage(spark)
++        require(not pending or before[-1] == "2020-02-28", "Coverage advanced before Silver commit")
++        inserted = 0
++        spark.conf.set("spark.sql.shuffle.partitions", "12")
++        if pending:
++            # Strict retry only. Never call bulk_bronze, never re-read raw rows from staging.
++            reuse_bronze(spark, pending, stage["logical_records"])
++            result = resume_silver(spark, pending, fresh=False, merge_partitions=24)
++            inserted = result["fact_inserted"]
++        totals = route_totals(spark, ds)
++        require(totals["input"] == REPLAY_COUNT, "Replay count mismatch")
++        reconcile(spark, marker, totals)
++        interval, mode, _ = proven_interval(spark, cfg, args.batch_id)
++        require(interval == (date(2020, 2, 28), date(2020, 3, 1)) and mode == "replay",
++                "Full two-day replay coverage not proven")
++        same_route(expected, load_context(REPLAY))
++        print("SOURCE_PROGRESS " + json.dumps(update_progress(spark, cfg, args.batch_id)), flush=True)
++        after = coverage(spark)
++        require(after == ["2019-10-01", "2020-03-01"], "Replay coverage not complete")
++        print("REPLAY_SILVER_RESULT " + json.dumps({**totals, "range": marker["range"],
++              "fact_inserted": inserted, "coverage": after,
++              "spark_app_id": spark.sparkContext.applicationId}), flush=True)
++        print("REPLAY_SILVER_PASS", flush=True)
++    finally:
++        spark.stop()
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/test_etl12b_replay.py b/tests/test_etl12b_replay.py
+new file mode 100644
+index 0000000..54b25fa
+--- /dev/null
++++ b/tests/test_etl12b_replay.py
+@@ -0,0 +1,166 @@
++"""Offline tests; mocks replace all HDFS, Kafka and Spark effects."""
++import io
++from contextlib import redirect_stdout
++import sys
++import tempfile
++import types
++import unittest
++from datetime import date
++from pathlib import Path
++from unittest.mock import patch
++
++from orchestration import discover_batch as d
++from orchestration import replay_route as r
++from common.bronze import IMMUTABLE
++from test_etl12b_integration import marker, D25, D26, D27
++
++BID = "b_" + "f" * 64
++MARKER = {"route": "feb_replay", "mode": "replay", "range": list(d.REPLAY_DAYS),
++          "source_file_id": "a"*64, "anchor": BID, "batches": {BID: d.REPLAY_COUNT},
++          "records": d.REPLAY_COUNT}
++CFG = {"mode": "cluster", "storage": {"root": "hdfs://cf-master:9000/lakehouse"},
++       "kafka": {"topic": "clickflow.customer_events"}}
++SCOPE = r.expected_scope(CFG)
++ACK = {"scope": "feb_replay", "phase": "all", "topic": SCOPE["topic"],
++       "sent": d.REPLAY_COUNT, "acked": d.REPLAY_COUNT,
++       "offset_ranges_inclusive": {"0": [0, d.REPLAY_COUNT-1]}}
++BRONZE = {**SCOPE, "before": 0, "input": d.REPLAY_COUNT, "inserted": d.REPLAY_COUNT,
++          "after": d.REPLAY_COUNT, "unique": d.REPLAY_COUNT, "expected_total": d.REPLAY_COUNT,
++          "manifest_committed": True, "spark_app_id": "application_test"}
++SILVER = {"range": list(d.REPLAY_DAYS), "input": d.REPLAY_COUNT, "valid": d.REPLAY_COUNT,
++          "rejected": 0, "fact_inserted": d.REPLAY_COUNT,
++          "coverage": ["2019-10-01", "2020-03-01"], "spark_app_id": "application_test"}
++BASE = CFG["storage"]["root"] + "/staging/_phase3_cosmetics_v2"
++
++
++class ReplayControlTests(unittest.TestCase):
++    def select(self, gate=d.REPLAY_RELEASE, prior=None, audit=None, replay=MARKER):
++        ready = {x: marker(x) for x in d.DAYS} | {d.REPLAY: replay}
++        done = {x: marker(x) for x in d.DAYS} if prior is None else prior
++        return d.select_replay(gate, ready.__getitem__, done.get,
++                               audit or (lambda s: {"status": "PASS", "scope": s}))
++
++    def test_hold_no_io(self):
++        def never(*a):
++            self.fail("HDFS touched under HOLD")
++        for gate in ("HOLD", ""):
++            self.assertIsNone(d.select_replay(gate, never, never, never))
++        with self.assertRaises(ValueError):
++            d.select_replay("2020-02-29", never, never, never)
++
++    def test_missing_local_gate_no_import_or_hdfs(self):
++        with tempfile.TemporaryDirectory() as tmp, patch.object(d, "ROOT", Path(tmp)):
++            self.assertIsNone(d.load_context(d.REPLAY))
++
++    def test_two_audits_required(self):
++        for bad in ("historical", "incremental"):
++            with self.assertRaises(RuntimeError):
++                self.select(audit=lambda s: {"scope": s, "status": "FAIL" if s == bad else "PASS"})
++
++    def test_each_incremental_day_required(self):
++        for missing in d.DAYS:
++            with self.assertRaises(RuntimeError):
++                self.select(prior={x: marker(x) for x in d.DAYS if x != missing})
++
++    def test_only_exact_reservation_allowed(self):
++        for bad in ({"records": 1}, {"range": [D27, "2020-02-29"]}, {"mode": "incremental"},
++                    {"anchor": "unknown"}, {"batches": {BID: d.REPLAY_COUNT-1}}):
++            with self.assertRaises(ValueError):
++                self.select(replay=MARKER | bad)
++        good = self.select()
++        self.assertEqual(good["marker"], MARKER)
++        self.assertEqual(good["previous_batches"], [marker(D27)["anchor"]])
++
++    def test_done_marker_must_match(self):
++        prior = {x: marker(x) for x in d.DAYS}
++        with self.assertRaises(RuntimeError):
++            self.select(prior=prior | {d.REPLAY: MARKER | {"records": 1}})
++        self.assertTrue(self.select(prior=prior | {d.REPLAY: MARKER})["bronze_silver_done"])
++
++    def test_ack_guard(self):
++        self.assertEqual(r.check_ack(ACK, SCOPE), ACK)
++        for bad in ({"acked": 1}, {"topic": "dev"}, {"phase": "first"}, {"offset_ranges_inclusive": {"0": [0, 5]}}):
++            with self.assertRaises(RuntimeError):
++                r.check_ack(ACK | bad, SCOPE)
++
++    def test_bronze_guard(self):
++        self.assertEqual(r.check_bronze(BRONZE, SCOPE), BRONZE)
++        for bad in ({"manifest_committed": False}, {"checkpoint": "dev"}, {"unique": 1}, {"before": 1}):
++            with self.assertRaises(RuntimeError):
++                r.check_bronze(BRONZE | bad, SCOPE)
++        self.assertEqual(r.check_bronze(BRONZE | {"input": 0, "inserted": 0, "before": d.REPLAY_COUNT}, SCOPE)["inserted"], 0)
++
++    def test_silver_guard(self):
++        self.assertEqual(r.check_silver(SILVER, MARKER), SILVER)
++        for bad in ({"valid": 0}, {"coverage": ["2019-10-01", "2020-02-28"]}, {"range": [D27, D27]}):
++            with self.assertRaises(RuntimeError):
++                r.check_silver(SILVER | bad, MARKER)
++
++    def test_pending_only_durable_bronze(self):
++        desc = dict.fromkeys(IMMUTABLE, "test")
++        desc.update(batch_id=BID, event_date="2020-02-28")
++        row = desc | {"event_date": date(2020, 2, 28)}
++        for state in ("PREPARED", "FAILED"):
++            with self.assertRaises(RuntimeError):
++                r.pending_batches([desc], [row | {"status": state}])
++        self.assertEqual(r.pending_batches([desc], [row | {"status": "BRONZE_READY"}]), [desc])
++        for state in ("SILVER_READY", "PUBLISHED"):
++            self.assertEqual(r.pending_batches([desc], [row | {"status": state}]), [])
++        with self.assertRaises(RuntimeError):
++            r.pending_batches([desc], [])
++
++    def test_exit_zero_without_pass_rejected(self):
++        with tempfile.TemporaryDirectory() as tmp, patch.object(r, "ROOT", Path(tmp)), redirect_stdout(io.StringIO()):
++            with self.assertRaises(RuntimeError):
++                r.run_report([sys.executable, "-c", "print('ETL14_RESULT {}')"],
++                             "ETL14_RESULT", "ETL14_PASS")
++
++    def test_nonzero_with_pass_rejected(self):
++        with tempfile.TemporaryDirectory() as tmp, patch.object(r, "ROOT", Path(tmp)), redirect_stdout(io.StringIO()):
++            with self.assertRaises(RuntimeError):
++                r.run_report([sys.executable, "-c", "print('ETL14_RESULT {}');print('ETL14_PASS');raise SystemExit(1)"],
++                             "ETL14_RESULT", "ETL14_PASS")
++
++    def test_receipts_and_resume_no_resend(self):
++        ctx = self.select()
++        fake = types.ModuleType("orchestration.phase3_cosmetics")
++        store = {}
++        fake.root_uri = lambda: CFG["storage"]["root"]
++        fake.paths = lambda root: (BASE+"/ready", BASE+"/done", BASE+"/inventory", BASE+"/audit")
++        fake.exists = store.__contains__
++        fake.read_json = store.__getitem__
++        def write(obj, path):
++            self.assertTrue(path not in store or store[path] == obj)
++            store[path] = obj
++        fake.put_json_immutable = write
++        def context(day, require_done=False):
++            actual = ctx | {"bronze_silver_done": BASE+"/done/feb_replay.json" in store}
++            if require_done:
++                self.assertTrue(actual["bronze_silver_done"])
++            return actual
++        calls = []
++        def report(cmd, tag, passed=None, env=None):
++            calls.append(tag)
++            return {"REPLAY_PREFLIGHT_RESULT": {"anchor": BID, "coverage": "2020-02-28"},
++                    "ETL13_ACK": ACK, "ETL14_RESULT": BRONZE,
++                    "REPLAY_SILVER_RESULT": SILVER}[tag]
++        with patch.dict(sys.modules, {"orchestration.phase3_cosmetics": fake}), \
++             patch("common.config_loader.load_config", return_value=CFG), \
++             patch.object(r, "load_context", side_effect=context), patch.object(r, "run_report", side_effect=report), \
++             redirect_stdout(io.StringIO()):
++            with self.assertRaises(RuntimeError):
++                r.run_replay("consume", ctx, ctx)  # no ACK
++            r.run_replay("produce", ctx, ctx)
++            r.run_replay("produce", ctx, ctx)  # no resend
++            with self.assertRaises(RuntimeError):
++                r.run_replay("replay_silver", ctx, ctx)  # no Bronze
++            r.run_replay("consume", ctx, ctx)
++            r.run_replay("consume", ctx, ctx)  # no second consumer
++            r.run_replay("replay_silver", ctx, ctx)
++            r.run_replay("replay_silver", ctx, context(d.REPLAY))  # no new Spark job
++        self.assertEqual(calls, ["REPLAY_PREFLIGHT_RESULT", "ETL13_ACK", "ETL14_RESULT", "REPLAY_SILVER_RESULT"])
++        self.assertEqual(store[BASE+"/done/feb_replay.json"], MARKER)
++
++
++if __name__ == "__main__":
++    unittest.main()

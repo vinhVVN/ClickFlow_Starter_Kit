@@ -1,0 +1,629 @@
+diff --git a/orchestration/dags/clickflow_master_dag.py b/orchestration/dags/clickflow_master_dag.py
+new file mode 100644
+index 0000000..f11013b
+--- /dev/null
++++ b/orchestration/dags/clickflow_master_dag.py
+@@ -0,0 +1,84 @@
++"""ETL12-B candidate, manual and paused. Do not deploy while other writers run."""
++from datetime import datetime, timezone
++import json
++import os
++from pathlib import Path
++import subprocess
++
++from airflow import DAG
++from airflow.models.param import Param
++from airflow.operators.python import PythonOperator, ShortCircuitOperator
++
++ROOT = Path(os.environ.get("CF_PROJECT_ROOT", "/home/clickflow/ClickFlow_Starter_Kit"))
++POOL = "clickflow_writer"
++
++
++def _invoke(step, day, route=None):
++    env = os.environ.copy()
++    if route is not None:
++        env["CLICKFLOW_ETL12B_CONTEXT"] = json.dumps(route, sort_keys=True)
++    # Existing runtime environment contains Hadoop, Spark, Python and master settings.
++    # Fixed shell code; step/day are passed as shell positional arguments, not interpolated.
++    command = ["bash", "-c",
++               'set -eo pipefail; source runtime/phase3.env; '
++               'export CLICKFLOW_DRIVER_HOST="$(tailscale ip -4 | head -n 1)"; '
++               'test -n "$CLICKFLOW_DRIVER_HOST"; '
++               'exec "$CF_SPARK_PYTHON" -m orchestration.etl12b_runner "$@"',
++               "etl12b", step, "--day", day]
++    return subprocess.run(command, cwd=ROOT, env=env, text=True, check=True,
++                          stdout=subprocess.PIPE if step == "discover" else None)
++
++
++def discover(**ctx):
++    params = ctx["params"]
++    if not params["exclusive_window"] or params["day"] == "HOLD":
++        print("ETL12B_HOLD: no exclusive window/day approved")
++        return False
++    result = _invoke("discover", params["day"])
++    print(result.stdout, end="")
++    matches = [line for line in result.stdout.splitlines() if line.startswith("ETL12B_DISCOVER ")]
++    if len(matches) != 1:
++        raise RuntimeError("Missing/ambiguous discovery marker")
++    route = json.loads(matches[0].split(" ", 1)[1])
++    if route is None:
++        return False
++    ctx["ti"].xcom_push(key="route", value=route)
++    return True
++
++
++def run_step(step, **ctx):
++    route = ctx["ti"].xcom_pull(task_ids="discover_approved_day", key="route")
++    if not route or not ctx["params"]["exclusive_window"]:
++        raise RuntimeError("Missing approved route or exclusive window")
++    _invoke(step, ctx["params"]["day"], route)
++
++
++def ml_enabled(**ctx):
++    if not ctx["params"]["run_ml"]:
++        print("ETL12B_ML_NOT_REQUESTED: business only, not full end-to-end PASS")
++        return False
++    return True
++
++
++with DAG(
++    dag_id="clickflow_master_dag",
++    start_date=datetime(2026, 12, 25, tzinfo=timezone.utc),
++    schedule=None, catchup=False, max_active_runs=1, max_active_tasks=1,
++    is_paused_upon_creation=True,
++    default_args={"retries": 0},
++    params={
++        "day": Param("HOLD", enum=["HOLD", "2020-02-26", "2020-02-27"]),
++        "exclusive_window": Param(False, type="boolean"),
++        "run_ml": Param(False, type="boolean"),
++    },
++    tags=["clickflow", "etl12b", "integration"],
++) as dag:
++    start = ShortCircuitOperator(task_id="discover_approved_day", python_callable=discover, pool=POOL)
++    ingest = PythonOperator(task_id="bronze_to_silver", python_callable=run_step,
++                            op_kwargs={"step": "ingest"}, pool=POOL, do_xcom_push=False)
++    business = PythonOperator(task_id="session_gold_validate_publish", python_callable=run_step,
++                              op_kwargs={"step": "business"}, pool=POOL, do_xcom_push=False)
++    ml_gate = ShortCircuitOperator(task_id="ml_authorized", python_callable=ml_enabled, pool=POOL)
++    ml = PythonOperator(task_id="features_and_active_model_prediction", python_callable=run_step,
++                        op_kwargs={"step": "ml"}, pool=POOL, do_xcom_push=False)
++    start >> ingest >> business >> ml_gate >> ml
+diff --git a/orchestration/discover_batch.py b/orchestration/discover_batch.py
+index 5557207..063b228 100644
+--- a/orchestration/discover_batch.py
++++ b/orchestration/discover_batch.py
+@@ -1,13 +1,97 @@
+-"""TODO TV2 / ETL11/12: select next verified prepared/failed batch; return structured metadata to DAG.
+-Starter interface only: intentionally fails until the owning member implements and tests it.
+-Use the role guide and contracts/tables.json; do not mark success for an unimplemented job.
+-"""
+-from common.config_loader import cli_args, load_config
++"""ETL12-B: select exactly one approved Cosmetics incremental day; never Replay."""
++from __future__ import annotations
++
++import json
++import re
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++DAYS = ("2020-02-25", "2020-02-26", "2020-02-27")
++NEXT_DAYS = DAYS[1:]
++BID = re.compile(r"b_[0-9a-f]{64}\Z")
++
++
++def validate_ready(marker, day):
++    expected = "feb_incremental_" + day[-2:]
++    if (marker.get("route") != expected or marker.get("mode") != "incremental"
++            or marker.get("range") != [day, day]):
++        raise ValueError("Ready marker does not match approved route")
++    if not re.fullmatch(r"[0-9a-f]{64}", marker.get("source_file_id") or ""):
++        raise ValueError("Missing/invalid raw file identity")
++    batches = marker.get("batches")
++    if not isinstance(batches, dict) or not batches:
++        raise ValueError("Missing batch mapping")
++    if any(not BID.fullmatch(k) or type(v) is not int or v <= 0
++           for k, v in batches.items()):
++        raise ValueError("Invalid batch mapping")
++    if marker.get("anchor") not in batches or sum(batches.values()) != marker.get("records"):
++        raise ValueError("Invalid route anchor or record count")
++    return marker
++
++
++def select_route(day, gate, read_ready, read_done, read_audit):
++    """Pure selection: read_done returns None for absent marker only."""
++    if day == "HOLD" or gate in ("", "HOLD"):
++        return None
++    if day not in NEXT_DAYS or gate != day:
++        raise ValueError("Only an exactly released day 26 or 27 is allowed")
++    if read_audit() != {"status": "PASS", "scope": "historical"}:
++        raise RuntimeError("Historical audit not PASS")
++    prior = None
++    for preceding in DAYS[:DAYS.index(day)]:
++        prior = validate_ready(read_ready(preceding), preceding)
++        if read_done(preceding) != prior:
++            raise RuntimeError("A preceding incremental route is not complete")
++    marker = validate_ready(read_ready(day), day)
++    done = read_done(day)
++    if done is not None and done != marker:
++        raise RuntimeError("Ready/done marker mismatch")
++    return {"day": day, "marker": marker, "previous_batches": sorted(prior["batches"]),
++            "bronze_silver_done": done is not None}
++
++
++def load_context(day, require_done=False):
++    from orchestration import phase3_cosmetics as phase3
++
++    gate = ROOT / "runtime" / "etl10_release_through.txt"
++    release = gate.read_text().strip() if gate.is_file() else "HOLD"
++    if day == "HOLD" or release in ("", "HOLD"):
++        return None
++    # Reject before HDFS calls.
++    if day not in NEXT_DAYS or release != day:
++        raise ValueError("Day is not exactly released")
++    ready, done, _, audit = phase3.paths(phase3.root_uri())
++
++    def uri(base, d):
++        return base + "/feb_incremental_" + d[-2:] + ".json"
++
++    def read_done(d):
++        p = uri(done, d)
++        return phase3.read_json(p) if phase3.exists(p) else None
++
++    context = select_route(
++        day, release, lambda d: phase3.read_json(uri(ready, d)), read_done,
++        lambda: phase3.read_json(audit + "/historical.json"))
++    if require_done and (context is None or not context["bronze_silver_done"]):
++        raise RuntimeError("Route not fully committed to Silver")
++    return context
++
++
++def same_route(expected, actual):
++    if actual is None or any(expected[k] != actual[k]
++                             for k in ("day", "marker", "previous_batches")):
++        raise RuntimeError("Route identity or approval changed")
++    return actual
++
+ 
+ def main():
+-    args = cli_args(__doc__)
+-    config = load_config(args.config)
+-    raise NotImplementedError("TV2 ETL11/12: implement and test orchestration/discover_batch.py")
++    import argparse
++    p = argparse.ArgumentParser()
++    p.add_argument("--day", required=True, choices=("HOLD", *NEXT_DAYS))
++    args = p.parse_args()
++    context = load_context(args.day)
++    print("ETL12B_DISCOVER " + json.dumps(context, sort_keys=True), flush=True)
++
+ 
+-if __name__ == '__main__':
++if __name__ == "__main__":
+     main()
+diff --git a/orchestration/etl12b_runner.py b/orchestration/etl12b_runner.py
+new file mode 100644
+index 0000000..96d72db
+--- /dev/null
++++ b/orchestration/etl12b_runner.py
+@@ -0,0 +1,50 @@
++"""Airflow subprocess runner. Must be launched from the installed project root."""
++from __future__ import annotations
++
++import argparse
++import fcntl
++import json
++import os
++import subprocess
++import sys
++
++from orchestration.discover_batch import ROOT, load_context, same_route
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument("step", choices=("discover", "ingest", "business", "ml"))
++    parser.add_argument("--day", required=True, choices=("HOLD", "2020-02-26", "2020-02-27"))
++    args = parser.parse_args()
++    if args.step == "discover":
++        context = load_context(args.day)
++        print("ETL12B_DISCOVER " + json.dumps(context, sort_keys=True), flush=True)
++        return
++
++    expected = json.loads(os.environ["CLICKFLOW_ETL12B_CONTEXT"])
++    if expected["day"] != args.day:
++        raise RuntimeError("DAG day/context mismatch")
++    # The same lock as phase3, in the actual production root. Airflow writer pool
++    # and an operator-approved exclusive window are still required across tasks.
++    with (ROOT / "runtime" / "phase3_writer.lock").open("a") as lock:
++        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        actual = same_route(expected, load_context(args.day))
++        if args.step == "ingest":
++            if not actual["bronze_silver_done"]:
++                from orchestration import phase3_cosmetics as phase3
++                # Existing release-gated entrypoint, exactly one route per call.
++                phase3.next_incremental(phase3.plan(), phase3.root_uri())
++            same_route(expected, load_context(args.day, require_done=True))
++            print("ETL12B_SILVER_READY " + args.day, flush=True)
++            return
++
++        same_route(expected, load_context(args.day, require_done=True))
++        env = dict(os.environ, CLICKFLOW_ETL12B_STEP=args.step)
++        subprocess.run(
++            [sys.executable, "scripts/submit.py", "cluster",
++             "orchestration/validate_publish.py", "--batch-id", actual["marker"]["anchor"]],
++            cwd=ROOT, env=env, check=True)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/orchestration/validate_publish.py b/orchestration/validate_publish.py
+index 69633b4..ff5811d 100644
+--- a/orchestration/validate_publish.py
++++ b/orchestration/validate_publish.py
+@@ -1,13 +1,269 @@
+-"""TODO TV2 / ETL12/16: validate all Gold snapshot tables and update business pointer; record health.
+-Starter interface only: intentionally fails until the owning member implements and tests it.
+-Use the role guide and contracts/tables.json; do not mark success for an unimplemented job.
+-"""
+-from common.config_loader import cli_args, load_config
++"""ETL12-B guarded ANA12/publish and optional ML11/14. Training remains separate."""
++from __future__ import annotations
++
++from datetime import date, timedelta
++import json
++import os
++from pathlib import Path
++import sys
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++
++from orchestration.discover_batch import BID, load_context, same_route
++
++EVENTS = "silver.fact_events"
++PROGRESS = "silver.source_progress"
++MANIFEST = "bronze.ingestion_manifest"
++POINTER = "gold.publish_state"
++
++KEYS = {
++    "funnel_daily": ["source_id", "session_date"],
++    "funnel_by_category": ["source_id", "session_date", "category_code"],
++    "cart_abandonment": ["source_id", "session_date", "category_code"],
++    "product_performance": ["source_id", "session_date", "product_key"],
++    "customer_journey": ["source_id", "from_event", "to_event"],
++    "hourly_behavior": ["source_id", "event_date", "hour_of_day", "event_type"],
++}
++FUNNEL = ("funnel_daily", "funnel_by_category", "product_performance")
++FUNNEL_COUNTS = ("viewed_pairs", "cart_after_view_pairs", "purchased_after_cart_pairs",
++                 "direct_purchase_pairs")
++POLICY = "epp_v4_cosmetics_t05"
++
++
++def pointer_action(current, target, previous):
++    """No insert or rollback: ETL12-A must already have created the pointer."""
++    if current == target:
++        return "ALREADY_PUBLISHED"
++    if current not in previous:
++        raise RuntimeError("Current business pointer does not belong to the preceding day")
++    return "ADVANCE"
++
++
++def pointer(spark):
++    rows = (spark.table(POINTER).where("stream_name = 'business'")
++            .select("run_id").take(2))
++    if len(rows) != 1 or not BID.fullmatch(rows[0]["run_id"] or ""):
++        raise RuntimeError("Expected exactly one valid existing business pointer")
++    return rows[0]["run_id"]
++
++
++def versions(spark, names):
++    return {n: spark.sql("DESCRIBE HISTORY " + n + " LIMIT 1").first()["version"] for n in names}
++
++
++def verify_route(spark, ctx, batch):
++    from pyspark.sql import functions as F
++
++    m = ctx["marker"]
++    if batch != m["anchor"]:
++        raise RuntimeError("Batch ID is not the verified route anchor")
++    day = ctx["day"]
++    end = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
++    progress = spark.table(PROGRESS).select(
++        "source_id",
++        F.date_format("coverage_start", "yyyy-MM-dd HH:mm:ss").alias("start"),
++        F.date_format("complete_through", "yyyy-MM-dd HH:mm:ss").alias("end")).collect()
++    if len(progress) != 1 or tuple(progress[0]) != (
++            "cosmetics", "2019-10-01 00:00:00", end + " 00:00:00"):
++        raise RuntimeError("Silver coverage differs from this exact approved day")
++
++    bids = list(m["batches"])
++    records = (spark.table(MANIFEST).where(F.col("batch_id").isin(bids))
++               .select("batch_id", "source_id", "source_file_id", "event_date",
++                       "ingestion_mode", "record_count", "status").collect())
++    if len(records) != len(bids) or len({r.batch_id for r in records}) != len(bids):
++        raise RuntimeError("Missing or duplicate route manifest entries")
++    for r in records:
++        if (r.source_id != "cosmetics" or r.source_file_id != m["source_file_id"]
++                or str(r.event_date) != day or r.ingestion_mode != "incremental"
++                or r.record_count != m["batches"][r.batch_id]
++                or r.status not in ("SILVER_READY", "PUBLISHED")):
++            raise RuntimeError("Manifest does not match committed route")
++    selected = spark.table(EVENTS).where(F.col("batch_id").isin(bids))
++    valid = {r.batch_id: r.n for r in selected.groupBy("batch_id")
++             .agg(F.count("*").alias("n")).collect()}
++    rejected = {r.batch_id: r.n for r in spark.table("silver.quarantine_events")
++                .where(F.col("batch_id").isin(bids)).groupBy("batch_id")
++                .agg(F.countDistinct("event_id").alias("n")).collect()}
++    if valid.get(batch, 0) <= 0:
++        raise RuntimeError("ANA12 needs an anchor containing a valid Silver event")
++    if any(valid.get(b, 0) + rejected.get(b, 0) != m["batches"][b] for b in bids):
++        raise RuntimeError("Silver/quarantine counts do not reconcile to route manifest")
++    all_rows = spark.table(EVENTS).agg(
++        F.count("*").alias("n"),
++        F.count_if(F.col("source_id").isNull() | (F.col("source_id") != "cosmetics")
++                   | F.col("event_date").isNull() | (F.col("event_date") < "2019-10-01")
++                   | (F.col("event_date") >= end)).alias("outside")).first()
++    if all_rows.outside != 0:
++        raise RuntimeError("Silver contains events outside approved full snapshot")
++    print("ETL12B_ROUTE_RECONCILED " + json.dumps(
++        {"day": day, "valid": sum(valid.values()), "rejected": sum(rejected.values()),
++         "full_silver": all_rows.n}), flush=True)
++    return all_rows.n
++
++
++def audit_gold(spark, batch, total):
++    from pyspark.sql import functions as F
++
++    report, sums = {}, {}
++    for name, keys in KEYS.items():
++        df = spark.table("gold." + name).where(F.col("run_id") == batch)
++        grouped = df.groupBy(*keys).agg(F.count("*").alias("n"))
++        bad_key = (F.col("source_id") != "cosmetics") | (F.col("n") != 1)
++        for key in keys:
++            bad_key = bad_key | F.col(key).isNull()
++        r = grouped.agg(F.sum("n").alias("rows"), F.count_if(bad_key).alias("bad")).first()
++        if not r.rows or r.bad:
++            raise RuntimeError("Empty snapshot, wrong source or invalid grain: " + name)
++        report[name] = r.rows
++        if name in FUNNEL:
++            bad = (F.col("viewed_pairs") < F.col("cart_after_view_pairs")) | (
++                   F.col("cart_after_view_pairs") < F.col("purchased_after_cart_pairs"))
++            for col in FUNNEL_COUNTS:
++                bad = bad | F.col(col).isNull() | (F.col(col) < 0)
++            for numerator, denominator, ratio in (
++                ("cart_after_view_pairs", "viewed_pairs", "view_to_cart_rate"),
++                ("purchased_after_cart_pairs", "cart_after_view_pairs", "cart_to_purchase_rate"),
++                ("purchased_after_cart_pairs", "viewed_pairs", "conversion_rate"),
++            ):
++                expected = F.when(F.col(denominator) > 0, F.col(numerator) / F.col(denominator))
++                # Same expression as TV3, including null for zero denominator.
++                bad = bad | ~F.col(ratio).eqNullSafe(expected)
++            a = df.agg(F.count_if(bad).alias("bad"),
++                       *(F.sum(c).alias(c) for c in FUNNEL_COUNTS)).first()
++            if a.bad:
++                raise RuntimeError("Invalid funnel counts or rates: " + name)
++            sums[name] = tuple(a[c] for c in FUNNEL_COUNTS)
++        elif name == "cart_abandonment":
++            bad = (F.col("cart_pairs") != F.col("purchased_after_any_cart_pairs") +
++                   F.col("abandoned_pairs"))
++            for col in ("cart_pairs", "purchased_after_any_cart_pairs", "abandoned_pairs", "remove_pairs"):
++                bad = bad | F.col(col).isNull() | (F.col(col) < 0)
++            expected = F.when(F.col("cart_pairs") > 0, F.col("abandoned_pairs") / F.col("cart_pairs"))
++            if df.where(bad | ~F.col("abandonment_rate").eqNullSafe(expected)).limit(1).count():
++                raise RuntimeError("Cart counts or rate mismatch")
++        elif name == "hourly_behavior":
++            if df.agg(F.sum("event_count")).first()[0] != total:
++                raise RuntimeError("Gold hourly events differ from full Silver")
++    if len(set(sums.values())) != 1:
++        raise RuntimeError("Daily/category/product funnel totals differ")
++    print("ETL12B_GOLD_AUDIT " + json.dumps({"run_id": batch, "rows": report,
++         "funnel_totals": list(sums["funnel_daily"])}), flush=True)
++    return report
++
++
++def verify_views(spark, batch, counts):
++    from pyspark.sql import functions as F
++    for name, expected in counts.items():
++        row = spark.table("gold.v_" + name).agg(
++            F.count("*").alias("n"), F.min("run_id").alias("lo"),
++            F.max("run_id").alias("hi"), F.count("run_id").alias("non_null")).first()
++        if row.n != expected or row.non_null != expected or row.lo != batch or row.hi != batch:
++            raise RuntimeError("Published view does not match snapshot: " + name)
++
++
++def business(spark, cfg, ctx, batch):
++    from pipelines.sessions.analytics_runtime import guard
++    from pipelines.gold.build_gold_analytics import run_ana12
++
++    guard(spark, batch, cfg, [EVENTS, PROGRESS, MANIFEST, POINTER,
++                              "silver.quarantine_events", *("gold." + n for n in KEYS)])
++    stable = versions(spark, (EVENTS, PROGRESS, MANIFEST))
++    total = verify_route(spark, ctx, batch)
++    current = pointer(spark)
++    action = pointer_action(current, batch, ctx["previous_batches"])
++    if action == "ADVANCE":
++        print("ETL12B_ANA12 " + json.dumps(run_ana12(spark, batch, config=cfg)), flush=True)
++    else:
++        print("ETL12B_ANA12_SKIP: snapshot already published", flush=True)
++
++    counts = audit_gold(spark, batch, total)
++    # Fail before switching if a business view is missing or its projection differs.
++    for name in KEYS:
++        if spark.table("gold.v_" + name).dtypes != spark.table("gold." + name).dtypes:
++            raise RuntimeError("Business view schema mismatch: " + name)
++    if versions(spark, stable) != stable or pointer(spark) != current:
++        raise RuntimeError("Silver, manifest or pointer changed during business staging")
++    same_route(ctx, load_context(ctx["day"], require_done=True))
++
++    if action == "ADVANCE":
++        # IDs were checked against the stable batch pattern; no arbitrary SQL input.
++        spark.sql(f"""UPDATE {POINTER} SET run_id='{batch}', published_at=current_timestamp()
++                      WHERE stream_name='business' AND run_id='{current}'""").collect()
++    if pointer(spark) != batch:
++        raise RuntimeError("Publish pointer was not committed to the expected run")
++    verify_views(spark, batch, counts)
++    # Recoverable post-publish step; should a retry be needed, the same pointer is
++    # recognized and ANA12's immutable published snapshot is not overwritten.
++    ids = ",".join("'" + b + "'" for b in ctx["marker"]["batches"])
++    spark.sql(f"""UPDATE {MANIFEST} SET status='PUBLISHED'
++                  WHERE batch_id IN ({ids}) AND status='SILVER_READY'""").collect()
++    states = spark.sql(f"SELECT batch_id,status FROM {MANIFEST} WHERE batch_id IN ({ids})").collect()
++    if len(states) != len(ctx["marker"]["batches"]) or any(r.status != "PUBLISHED" for r in states):
++        raise RuntimeError("Post-publish manifest transition incomplete")
++    print("ETL12B_BUSINESS_PASS " + json.dumps(
++        {"run_id": batch, "action": action, "full_silver": total, "views": counts}), flush=True)
++
++
++def ml(spark, cfg, ctx, batch):
++    from pyspark.sql import functions as F
++    from pipelines.sessions.analytics_runtime import guard
++    from machine_learning.registry import load_active_epp_model
++    from machine_learning.jobs.build_purchase_features import run_ml11
++    from machine_learning.jobs.predict_model import run_ml14
++
++    required = (EVENTS, PROGRESS, MANIFEST, POINTER, "silver.quarantine_events",
++                "silver.fact_sessions", "gold.purchase_features",
++                "gold.purchase_predictions", "gold.model_registry")
++    guard(spark, batch, cfg, required)
++    if cfg["ml"]["source_id"] != "cosmetics" or cfg["ml"]["observation_events"] != 5 or cfg["ml"]["policy_version"] != POLICY:
++        raise RuntimeError("Incorrect production ML configuration")
++    stable = versions(spark, (EVENTS, PROGRESS, MANIFEST, "silver.fact_sessions",
++                               POINTER, "gold.model_registry"))
++    verify_route(spark, ctx, batch)
++    if pointer(spark) != batch:
++        raise RuntimeError("Business snapshot must be published before ML")
++    # Fail before modifying features if TV4 has not migrated schema or activated a model.
++    from machine_learning.gold_writer import GOLD_COLUMNS
++    if tuple(spark.table("gold.purchase_features").columns) != GOLD_COLUMNS:
++        raise RuntimeError("TV4 feature schema migration not verified")
++    _, active = load_active_epp_model(spark, POLICY, 5)
++    summary = run_ml11(spark, batch, observation_t=5, policy_version=POLICY,
++                       stable_full_snapshot=True)
++    if versions(spark, stable) != stable:
++        raise RuntimeError("Silver/Session/business/model registry changed during feature build")
++    same_route(ctx, load_context(ctx["day"], require_done=True))
++    rows, model = run_ml14(spark, batch, policy_version=POLICY, observation_t=5)
++    if model != active["model_version"] or rows <= 0 or rows != summary["feature_count"]:
++        raise RuntimeError("Prediction/model mismatch")
++    visible = (spark.table("gold.v_purchase_predictions")
++               .where((F.col("source_id") == "cosmetics") & (F.col("model_version") == model))
++               .agg(F.count("*").alias("n"), F.countDistinct("feature_id").alias("unique")).first())
++    if visible.n != rows or visible.unique != rows or versions(spark, stable) != stable:
++        raise RuntimeError("Prediction view or stable-snapshot verification failed")
++    print("ETL12B_ML_PASS " + json.dumps({"run_id": batch, "model_version": model,
++        "features": summary["feature_count"], "predictions": rows}), flush=True)
++
+ 
+ def main():
++    from common.config_loader import cli_args, load_config
++    from common.spark_session import get_spark
++
+     args = cli_args(__doc__)
+-    config = load_config(args.config)
+-    raise NotImplementedError("TV2 ETL12/16: implement and test orchestration/validate_publish.py")
++    cfg = load_config(args.config)
++    if cfg["mode"] != "cluster":
++        raise RuntimeError("ETL12-B production entrypoint requires cluster config")
++    step = os.environ["CLICKFLOW_ETL12B_STEP"]
++    if step not in ("business", "ml"):
++        raise RuntimeError("Invalid ETL12-B step")
++    expected = json.loads(os.environ["CLICKFLOW_ETL12B_CONTEXT"])
++    ctx = same_route(expected, load_context(expected["day"], require_done=True))
++    spark = get_spark(cfg, "clickflow-etl12b-" + step)
++    try:
++        (business if step == "business" else ml)(spark, cfg, ctx, args.batch_id)
++    finally:
++        spark.stop()
++
+ 
+-if __name__ == '__main__':
++if __name__ == "__main__":
+     main()
+diff --git a/tests/test_etl12b_integration.py b/tests/test_etl12b_integration.py
+new file mode 100644
+index 0000000..1ebe3f4
+--- /dev/null
++++ b/tests/test_etl12b_integration.py
+@@ -0,0 +1,84 @@
++"""Offline control-flow tests: no Airflow, HDFS, Spark or production data."""
++import unittest
++
++from orchestration.discover_batch import select_route, same_route
++from orchestration.validate_publish import pointer_action
++
++
++def marker(day):
++    k = "b_" + day[-2:] * 32
++    return {"route": "feb_incremental_" + day[-2:], "mode": "incremental",
++            "range": [day, day], "source_file_id": "a" * 64, "batches": {k: 7},
++            "anchor": k, "records": 7}
++
++
++D25, D26, D27 = "2020-02-25", "2020-02-26", "2020-02-27"
++AUDIT = {"status": "PASS", "scope": "historical"}
++
++
++class ControlTests(unittest.TestCase):
++    def setup_route(self, day=D26, gate=D26, done=None, audit=AUDIT, ready=marker):
++        done = {D25: marker(D25)} if done is None else done
++        return select_route(day, gate, ready, done.get, lambda: audit)
++
++    def test_hold_no_io(self):
++        def never(*args):
++            self.fail("HDFS must not be touched under HOLD")
++        self.assertIsNone(select_route(D26, "HOLD", never, never, never))
++        self.assertIsNone(select_route("HOLD", D26, never, never, never))
++
++    def test_replay_and_invalid_release_rejected(self):
++        for day, gate in [(D26, D27), (D25, D25), ("2020-02-28", "2020-02-28")]:
++            with self.assertRaises(ValueError):
++                self.setup_route(day, gate)
++
++    def test_historical_audit_required(self):
++        with self.assertRaises(RuntimeError):
++            self.setup_route(audit=None)
++
++    def test_one_route_identity(self):
++        ctx = self.setup_route()
++        self.assertEqual(ctx["marker"], marker(D26))
++        self.assertEqual(ctx["previous_batches"], [marker(D25)["anchor"]])
++        self.assertFalse(ctx["bronze_silver_done"])
++
++    def test_preceding_required(self):
++        with self.assertRaises(RuntimeError):
++            self.setup_route(D27, D27)
++
++    def test_27_after_26(self):
++        ctx = self.setup_route(D27, D27, done={D25: marker(D25), D26: marker(D26)})
++        self.assertEqual(ctx["marker"], marker(D27))
++        self.assertEqual(ctx["previous_batches"], [marker(D26)["anchor"]])
++
++    def test_resume_done_no_new_ingest(self):
++        ctx = self.setup_route(done={D25: marker(D25), D26: marker(D26)})
++        self.assertTrue(ctx["bronze_silver_done"])
++
++    def test_done_conflict(self):
++        with self.assertRaises(RuntimeError):
++            self.setup_route(done={D25: marker(D25), D26: marker(D27)})
++
++    def test_count_mismatch(self):
++        def invalid(d):
++            return marker(d) | {"records": 8}
++        with self.assertRaises(ValueError):
++            self.setup_route(ready=invalid)
++
++    def test_context_mutation(self):
++        ctx = self.setup_route()
++        with self.assertRaises(RuntimeError):
++            same_route(ctx, ctx | {"day": D27})
++        with self.assertRaises(RuntimeError):
++            same_route(ctx, None)
++        self.assertTrue(same_route(ctx, ctx | {"bronze_silver_done": True})["bronze_silver_done"])
++
++    def test_pointer_advance_only_predecessor(self):
++        a, b, c = (marker(d)["anchor"] for d in (D25, D26, D27))
++        self.assertEqual(pointer_action(a, b, [a]), "ADVANCE")
++        self.assertEqual(pointer_action(b, b, [a]), "ALREADY_PUBLISHED")
++        with self.assertRaises(RuntimeError):
++            pointer_action(c, b, [a])
++
++if __name__ == "__main__":
++    unittest.main()

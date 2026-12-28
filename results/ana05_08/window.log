@@ -1,0 +1,5 @@
+26/12/20 03:43:44 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/20 03:43:48 INFO SparkContext: Running Spark version 3.5.7
+PASS BR11 6h initial {'converted': 1, 'abandoned': 2}
+PASS BR11 6h late {'converted': 2, 'abandoned': 1}
+PASS BR11 boundaries {'past': 'abandoned', 'exact': 'converted', 'tie': 'ambiguous', 'tie_ok': 'converted', 'end': 'insufficient', 'prior': 'abandoned'}

@@ -1,0 +1,19 @@
+26/12/20 03:40:50 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/20 03:40:52 INFO SparkContext: Running Spark version 3.5.7
+PASS ANA03 9/9 TV3 Delta schemas
+PASS 6 published view schemas
+PASS 10/10 canonical ETL04 keys
+PASS 5 session-product pairs
+PASS reference oracle 4/3/1 and 2 abandoned
+PASS 17 fields in contract order and types
+PASS 4 finalized sessions, counts, duration, source isolation
+PASS read by batch, three sessions and four transitions
+PASS exact 30min boundary, insufficient and missing coverage
+PASS left boundary +1s censored
+PASS rejected duplicate Silver event_id
+PASS Unicode, blank session, tie and adjacency excluded
+PASS E11 brings back both old events from S2
+PASS same batch retry, read only
+PASS reference oracle after E11 4/3/2 and 1 abandoned
+PASS affected S2 matches full rebuild
+PASS ANA04 did not publish ANA05 data

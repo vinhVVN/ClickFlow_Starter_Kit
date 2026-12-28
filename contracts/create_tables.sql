@@ -238,26 +238,31 @@ CREATE TABLE IF NOT EXISTS gold.purchase_features (
   feature_id STRING,
   session_key STRING,
   source_id STRING,
-  observation_time TIMESTAMP,
-  policy_version STRING,
-  is_current BOOLEAN,
-  label INT,
-  view_count BIGINT,
-  cart_count BIGINT,
-  remove_count BIGINT,
-  unique_products BIGINT,
-  unique_categories BIGINT,
-  elapsed_seconds BIGINT,
-  avg_viewed_price DOUBLE,
-  max_viewed_price DOUBLE,
-  repeat_view_count BIGINT,
-  hour_of_day INT,
   session_start TIMESTAMP,
   session_end TIMESTAMP,
-  is_finalized BOOLEAN,
-  is_censored BOOLEAN,
+  observation_time TIMESTAMP,
+  observation_interaction_count INT,
   split STRING,
-  updated_batch_id STRING
+  view_count DOUBLE,
+  unique_viewed_product_count DOUBLE,
+  observed_duration_minutes DOUBLE,
+  view_rate_per_minute DOUBLE,
+  max_product_popularity DOUBLE,
+  min_product_popularity DOUBLE,
+  mean_observed_view_dwell_minutes DOUBLE,
+  unique_viewed_category_count DOUBLE,
+  session_start_hour_utc DOUBLE,
+  session_start_day_of_week DOUBLE,
+  is_weekend DOUBLE,
+  session_start_day_of_year DOUBLE,
+  cart_event_count DOUBLE,
+  remove_from_cart_event_count DOUBLE,
+  label INT,
+  label_exclusion_reason STRING,
+  policy_version STRING,
+  is_current BOOLEAN,
+  updated_batch_id STRING,
+  feature_updated_at TIMESTAMP
 ) USING DELTA
 LOCATION '${ROOT}/tables/gold/purchase_features';
 
@@ -341,4 +346,4 @@ CREATE VIEW IF NOT EXISTS gold.v_customer_journey AS SELECT t.* FROM gold.custom
 
 CREATE VIEW IF NOT EXISTS gold.v_hourly_behavior AS SELECT t.* FROM gold.hourly_behavior t JOIN gold.publish_state p ON t.run_id=p.run_id WHERE p.stream_name='business';
 
-CREATE VIEW IF NOT EXISTS gold.v_purchase_predictions AS SELECT p.* FROM gold.purchase_predictions p JOIN gold.purchase_features f ON p.feature_id=f.feature_id AND f.is_current=true JOIN gold.model_registry m ON p.model_version=m.model_version AND m.status='ACTIVE' AND m.source_id=p.source_id AND m.policy_version=f.policy_version;
+CREATE VIEW IF NOT EXISTS gold.v_purchase_predictions AS SELECT p.* FROM gold.purchase_predictions p JOIN gold.purchase_features f ON p.feature_id=f.feature_id AND f.is_current=true AND p.scored_at > f.feature_updated_at JOIN gold.model_registry m ON p.model_version=m.model_version AND m.status='ACTIVE' AND m.source_id=p.source_id AND m.policy_version=f.policy_version;

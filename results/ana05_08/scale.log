@@ -1,0 +1,8 @@
+26/12/20 03:43:06 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/20 03:43:09 INFO SparkContext: Running Spark version 3.5.7
+Synthetic Silver JSON UTF-8 bytes (no separators between rows) 129188900
+PASS ANA05 250000 events, 50000 unique finalized cross-day sessions, two batches
+PASS ANA06 2 products, 100000 unique pairs, 50000 purchases, 100000 views
+PASS ANA07 Row(run_id='new', source_id='multi_category', session_date=datetime.date(2019, 10, 3), viewed_pairs=100000, cart_after_view_pairs=50000, purchased_after_cart_pairs=50000, direct_purchase_pairs=0, view_to_cart_rate=0.5, cart_to_purchase_rate=1.0, conversion_rate=0.5)
+PASS ANA07 Row(run_id='new', source_id='multi_category', session_date=datetime.date(2019, 10, 3), viewed_pairs=100000, cart_after_view_pairs=50000, purchased_after_cart_pairs=50000, direct_purchase_pairs=0, view_to_cart_rate=0.5, cart_to_purchase_rate=1.0, conversion_rate=0.5, category_code='electronics.phone')
+PASS ANA08 Row(run_id='new', source_id='multi_category', session_date=datetime.date(2019, 10, 3), category_code='electronics.phone', cart_pairs=50000, purchased_after_any_cart_pairs=50000, abandoned_pairs=0, remove_pairs=50000, abandonment_rate=0.0)

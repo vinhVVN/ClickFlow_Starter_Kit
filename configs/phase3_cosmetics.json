@@ -4,7 +4,10 @@
   "max_stage_bytes_per_month": 2000000000,
   "months": [
     {"file":"2019-Oct.csv","routes":[{"id":"oct_history","mode":"historical","from":"2019-10-01","to":"2019-10-31"}]},
-    {"file":"2019-Nov.csv","expected_sha256":"25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755","expected_records":4635837,"legacy_records":119114,"routes":[{"id":"nov_legacy","mode":"legacy","from":"2019-11-01","to":"2019-11-01"},{"id":"nov_history","mode":"historical","from":"2019-11-02","to":"2019-11-30"}]},
+    {"file":"2019-Nov.csv","expected_sha256":"25b03eea9020a64f97659a4cbce9d801ca81872910ce72348bfa607817539755",
+        "expected_records":4635837,"legacy_records":119114,
+        "routes":[{"id":"nov_legacy","mode":"legacy","from":"2019-11-01","to":"2019-11-01"},
+    {"id":"nov_history","mode":"historical","from":"2019-11-02","to":"2019-11-30"}]},
     {"file":"2019-Dec.csv","routes":[{"id":"dec_history","mode":"historical","from":"2019-12-01","to":"2019-12-31"}]},
     {"file":"2020-Jan.csv","routes":[{"id":"jan_history","mode":"historical","from":"2020-01-01","to":"2020-01-31"}]},
     {"file":"2020-Feb.csv","routes":[

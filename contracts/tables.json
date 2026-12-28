@@ -849,7 +849,7 @@
       "key": [
         "feature_id"
       ],
-      "grain": "Một feature theo phiên, cutoff, policy",
+      "grain": "Một feature EPP theo phiên, cutoff và policy (policy mã hóa T)",
       "location": "tables/gold/purchase_features",
       "columns": [
         {
@@ -865,8 +865,88 @@
           "type": "STRING"
         },
         {
+          "name": "session_start",
+          "type": "TIMESTAMP"
+        },
+        {
+          "name": "session_end",
+          "type": "TIMESTAMP"
+        },
+        {
           "name": "observation_time",
           "type": "TIMESTAMP"
+        },
+        {
+          "name": "observation_interaction_count",
+          "type": "INT"
+        },
+        {
+          "name": "split",
+          "type": "STRING"
+        },
+        {
+          "name": "view_count",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "unique_viewed_product_count",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "observed_duration_minutes",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "view_rate_per_minute",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "max_product_popularity",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "min_product_popularity",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "mean_observed_view_dwell_minutes",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "unique_viewed_category_count",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "session_start_hour_utc",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "session_start_day_of_week",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "is_weekend",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "session_start_day_of_year",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "cart_event_count",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "remove_from_cart_event_count",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "label",
+          "type": "INT"
+        },
+        {
+          "name": "label_exclusion_reason",
+          "type": "STRING"
         },
         {
           "name": "policy_version",
@@ -877,72 +957,12 @@
           "type": "BOOLEAN"
         },
         {
-          "name": "label",
-          "type": "INT"
-        },
-        {
-          "name": "view_count",
-          "type": "BIGINT"
-        },
-        {
-          "name": "cart_count",
-          "type": "BIGINT"
-        },
-        {
-          "name": "remove_count",
-          "type": "BIGINT"
-        },
-        {
-          "name": "unique_products",
-          "type": "BIGINT"
-        },
-        {
-          "name": "unique_categories",
-          "type": "BIGINT"
-        },
-        {
-          "name": "elapsed_seconds",
-          "type": "BIGINT"
-        },
-        {
-          "name": "avg_viewed_price",
-          "type": "DOUBLE"
-        },
-        {
-          "name": "max_viewed_price",
-          "type": "DOUBLE"
-        },
-        {
-          "name": "repeat_view_count",
-          "type": "BIGINT"
-        },
-        {
-          "name": "hour_of_day",
-          "type": "INT"
-        },
-        {
-          "name": "session_start",
-          "type": "TIMESTAMP"
-        },
-        {
-          "name": "session_end",
-          "type": "TIMESTAMP"
-        },
-        {
-          "name": "is_finalized",
-          "type": "BOOLEAN"
-        },
-        {
-          "name": "is_censored",
-          "type": "BOOLEAN"
-        },
-        {
-          "name": "split",
-          "type": "STRING"
-        },
-        {
           "name": "updated_batch_id",
           "type": "STRING"
+        },
+        {
+          "name": "feature_updated_at",
+          "type": "TIMESTAMP"
         }
       ]
     },

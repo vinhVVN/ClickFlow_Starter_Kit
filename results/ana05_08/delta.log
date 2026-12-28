@@ -1,0 +1,55 @@
+26/12/20 03:41:39 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/12/20 03:41:44 INFO SparkContext: Running Spark version 3.5.7
+PASS ANA03 9/9 TV3 Delta schemas
+PASS 6 published view schemas
+initial {'events': 10, 'missing_session': 0, 'sessions': 4, 'products': 3, 'pairs': 5, 'batch': 'b_c7c33a98b21863bb09d844e1039f67c17830154fcbff7b1d38b902b2da64cd20'}
+PASS ANA05–06 Silver reconciliation
+{'run_id': 'b_c7c33a98b21863bb09d844e1039f67c17830154fcbff7b1d38b902b2da64cd20', 'finalized_pairs': 5, 'staged': ['gold.funnel_daily', 'gold.funnel_by_category', 'gold.cart_abandonment'], 'published': False}
+PASS silver.fact_sessions schema and unique keys
+PASS silver.dim_products schema and unique keys
+PASS silver.fact_session_products schema and unique keys
+PASS gold.funnel_daily schema and unique keys
+PASS gold.funnel_by_category schema and unique keys
+PASS gold.cart_abandonment schema and unique keys
+PASS ANA05 durations, counts, isolation
+PASS ANA06 purchase-only retained, wrong product excluded from ordered funnel
+PASS ANA07 gold.funnel_daily 4/3/1 CR=0.25 direct=1
+PASS ANA07 gold.funnel_by_category 4/3/1 CR=0.25 direct=1
+PASS ANA08 abandoned=2/3 remove=1
+PASS Reject writes to active run
+late {'events': 11, 'missing_session': 0, 'sessions': 4, 'products': 3, 'pairs': 5, 'batch': 'late_test'}
+PASS ANA05–06 Silver reconciliation
+{'run_id': 'late_test', 'finalized_pairs': 5, 'staged': ['gold.funnel_daily', 'gold.funnel_by_category', 'gold.cart_abandonment'], 'published': False}
+PASS silver.fact_sessions schema and unique keys
+PASS silver.dim_products schema and unique keys
+PASS silver.fact_session_products schema and unique keys
+PASS gold.funnel_daily schema and unique keys
+PASS gold.funnel_by_category schema and unique keys
+PASS gold.cart_abandonment schema and unique keys
+PASS ANA05 durations, counts, isolation
+PASS ANA06 purchase-only retained, wrong product excluded from ordered funnel
+PASS ANA07 gold.funnel_daily 4/3/2 CR=0.5 direct=1
+PASS ANA07 gold.funnel_by_category 4/3/2 CR=0.5 direct=1
+PASS ANA08 abandoned=1/3 remove=1
+retry {'events': 11, 'missing_session': 0, 'sessions': 4, 'products': 3, 'pairs': 5, 'batch': 'late_test'}
+PASS ANA05–06 Silver reconciliation
+{'run_id': 'late_test', 'finalized_pairs': 5, 'staged': ['gold.funnel_daily', 'gold.funnel_by_category', 'gold.cart_abandonment'], 'published': False}
+PASS silver.fact_sessions schema and unique keys
+PASS silver.dim_products schema and unique keys
+PASS silver.fact_session_products schema and unique keys
+PASS gold.funnel_daily schema and unique keys
+PASS gold.funnel_by_category schema and unique keys
+PASS gold.cart_abandonment schema and unique keys
+PASS ANA05 durations, counts, isolation
+PASS ANA06 purchase-only retained, wrong product excluded from ordered funnel
+PASS ANA07 gold.funnel_daily 4/3/2 CR=0.5 direct=1
+PASS ANA07 gold.funnel_by_category 4/3/2 CR=0.5 direct=1
+PASS ANA08 abandoned=1/3 remove=1
+PASS Retry identical across all six tables, all columns
+PASS gold.funnel_daily previous snapshot preserved in view
+PASS gold.funnel_by_category previous snapshot preserved in view
+PASS gold.cart_abandonment previous snapshot preserved in view
+PASS No TV3 publication
+PASS silver.fact_sessions S2 affected history equals full rebuild
+PASS silver.fact_session_products S2 affected history equals full rebuild
+PASS Delta integration complete

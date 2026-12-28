@@ -1,6 +1,6 @@
 project: {name: clickflow, timezone: UTC, contract_version: '1.0'}
 analytics: {session_timeout_minutes: 30, minimum_viewed_pairs: 100, strict_order: true}
-ml: {observation_events: 3, policy_version: 'v1', random_seed: 42, source_id: multi_category}
+ml: {observation_events: 5, policy_version: 'epp_v4_cosmetics_t05', random_seed: 42, source_id: cosmetics}
 pipeline: {schedule: '*/5 * * * *', max_active_runs: 1, retries: 2}
 
 mode: cluster

@@ -1,0 +1,90 @@
+-- Read-only review extract. Initialize with scripts/init_tables.py, never execute this file.
+
+-- run_id, source_id, session_date
+-- CREATE TABLE IF NOT EXISTS gold.funnel_daily (
+--   run_id STRING,
+--   source_id STRING,
+--   session_date DATE,
+--   viewed_pairs BIGINT,
+--   cart_after_view_pairs BIGINT,
+--   purchased_after_cart_pairs BIGINT,
+--   direct_purchase_pairs BIGINT,
+--   view_to_cart_rate DOUBLE,
+--   cart_to_purchase_rate DOUBLE,
+--   conversion_rate DOUBLE
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/gold/funnel_daily';
+
+-- run_id, source_id, session_date, category_code
+-- CREATE TABLE IF NOT EXISTS gold.funnel_by_category (
+--   run_id STRING,
+--   source_id STRING,
+--   session_date DATE,
+--   viewed_pairs BIGINT,
+--   cart_after_view_pairs BIGINT,
+--   purchased_after_cart_pairs BIGINT,
+--   direct_purchase_pairs BIGINT,
+--   view_to_cart_rate DOUBLE,
+--   cart_to_purchase_rate DOUBLE,
+--   conversion_rate DOUBLE,
+--   category_code STRING
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/gold/funnel_by_category';
+
+-- run_id, source_id, session_date, category_code
+-- CREATE TABLE IF NOT EXISTS gold.cart_abandonment (
+--   run_id STRING,
+--   source_id STRING,
+--   session_date DATE,
+--   category_code STRING,
+--   cart_pairs BIGINT,
+--   purchased_after_any_cart_pairs BIGINT,
+--   abandoned_pairs BIGINT,
+--   remove_pairs BIGINT,
+--   abandonment_rate DOUBLE
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/gold/cart_abandonment';
+
+-- run_id, source_id, session_date, product_key
+-- CREATE TABLE IF NOT EXISTS gold.product_performance (
+--   run_id STRING,
+--   source_id STRING,
+--   session_date DATE,
+--   viewed_pairs BIGINT,
+--   cart_after_view_pairs BIGINT,
+--   purchased_after_cart_pairs BIGINT,
+--   direct_purchase_pairs BIGINT,
+--   view_to_cart_rate DOUBLE,
+--   cart_to_purchase_rate DOUBLE,
+--   conversion_rate DOUBLE,
+--   product_key STRING,
+--   category_code STRING,
+--   brand STRING,
+--   category_conversion_rate DOUBLE,
+--   conversion_gap DOUBLE,
+--   is_low_conversion BOOLEAN
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/gold/product_performance';
+
+-- run_id, source_id, from_event, to_event
+-- CREATE TABLE IF NOT EXISTS gold.customer_journey (
+--   run_id STRING,
+--   source_id STRING,
+--   from_event STRING,
+--   to_event STRING,
+--   transition_count BIGINT
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/gold/customer_journey';
+
+-- run_id, source_id, event_date, hour_of_day, event_type
+-- CREATE TABLE IF NOT EXISTS gold.hourly_behavior (
+--   run_id STRING,
+--   source_id STRING,
+--   event_date DATE,
+--   hour_of_day INT,
+--   event_type STRING,
+--   event_count BIGINT,
+--   distinct_sessions BIGINT,
+--   missing_session_events BIGINT
+-- ) USING DELTA
+-- LOCATION '${ROOT}/tables/gold/hourly_behavior';

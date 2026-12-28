@@ -1,0 +1,857 @@
+{
+  "spark": "3.5.7",
+  "master": "local[2]",
+  "app": "local-1798086156058",
+  "start": "2020-02-01",
+  "end_exclusive": "2020-02-04",
+  "day": "2020-02-02",
+  "parts": 4,
+  "version": 43,
+  "source": "local sample",
+  "sizes": {
+    "events": 478644,
+    "pairs": 330993
+  },
+  "disk_bytes": {
+    "csv_events": 74852861,
+    "parquet_events": 13887961,
+    "delta_events": 13897174,
+    "csv_pairs": 44936944,
+    "parquet_pairs": 10518158,
+    "delta_pairs": 10527537
+  },
+  "cache": "uncached DataFrames, warm filesystem",
+  "config": {
+    "spark.driver.memory": "2g",
+    "spark.executor.instances": null,
+    "spark.executor.memory": null,
+    "spark.executor.cores": null,
+    "spark.sql.shuffle.partitions": "4"
+  },
+  "expected": {
+    "event_counts": [
+      {
+        "source_id": "cosmetics",
+        "event_type": "cart",
+        "events": 138457
+      },
+      {
+        "source_id": "cosmetics",
+        "event_type": "purchase",
+        "events": 26148
+      },
+      {
+        "source_id": "cosmetics",
+        "event_type": "remove_from_cart",
+        "events": 92779
+      },
+      {
+        "source_id": "cosmetics",
+        "event_type": "view",
+        "events": 221260
+      }
+    ],
+    "ordered_funnel": [
+      {
+        "source_id": "cosmetics",
+        "n1": 191496,
+        "n2": 18375,
+        "n3": 2683
+      }
+    ],
+    "day_filter": [
+      {
+        "source_id": "cosmetics",
+        "event_type": "cart",
+        "events": 44655
+      },
+      {
+        "source_id": "cosmetics",
+        "event_type": "purchase",
+        "events": 8715
+      },
+      {
+        "source_id": "cosmetics",
+        "event_type": "remove_from_cart",
+        "events": 30149
+      },
+      {
+        "source_id": "cosmetics",
+        "event_type": "view",
+        "events": 72677
+      }
+    ]
+  },
+  "executors": [
+    "localhost:37983"
+  ],
+  "median_seconds": {
+    "event_counts_csv": 0.46381829299997435,
+    "event_counts_parquet": 0.1654631960000188,
+    "event_counts_delta": 0.40099910899999713,
+    "ordered_funnel_csv": 0.6174665199999936,
+    "ordered_funnel_parquet": 0.18197550500002535,
+    "ordered_funnel_delta": 0.2818376619999867,
+    "day_filter_csv": 0.5422126619999972,
+    "day_filter_parquet": 0.2071570319999978,
+    "day_filter_delta": 0.2581556830000409
+  },
+  "runs": [
+    {
+      "query": "event_counts",
+      "format": "parquet",
+      "run": 1,
+      "seconds": 0.1654631960000188,
+      "rows": 4,
+      "jobs": [
+        93,
+        94,
+        95,
+        96
+      ],
+      "stages": [
+        203,
+        204,
+        205,
+        206,
+        207,
+        208,
+        209,
+        210
+      ],
+      "inputBytes": 583182,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "parquet",
+      "run": 1,
+      "seconds": 0.1558646519999911,
+      "rows": 1,
+      "jobs": [
+        97,
+        98,
+        99,
+        100
+      ],
+      "stages": [
+        211,
+        212,
+        213,
+        214,
+        215,
+        216,
+        217,
+        218
+      ],
+      "inputBytes": 2073004,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "parquet",
+      "run": 1,
+      "seconds": 0.5164575009999908,
+      "rows": 4,
+      "jobs": [
+        101,
+        102,
+        103,
+        104
+      ],
+      "stages": [
+        219,
+        220,
+        221,
+        222,
+        223,
+        224,
+        225,
+        226
+      ],
+      "inputBytes": 890544,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "delta",
+      "run": 1,
+      "seconds": 0.6486436050000179,
+      "rows": 4,
+      "jobs": [
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "stages": [
+        227,
+        228,
+        229,
+        230,
+        231,
+        232,
+        233,
+        234,
+        235,
+        236
+      ],
+      "inputBytes": 585199,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "delta",
+      "run": 1,
+      "seconds": 0.44858439699999053,
+      "rows": 1,
+      "jobs": [
+        110,
+        111,
+        112,
+        113,
+        114
+      ],
+      "stages": [
+        237,
+        238,
+        239,
+        240,
+        241,
+        242,
+        243,
+        244,
+        245,
+        246
+      ],
+      "inputBytes": 2074409,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "delta",
+      "run": 1,
+      "seconds": 0.4487971309999921,
+      "rows": 4,
+      "jobs": [
+        115,
+        116,
+        117,
+        118,
+        119
+      ],
+      "stages": [
+        247,
+        248,
+        249,
+        250,
+        251,
+        252,
+        253,
+        254,
+        255,
+        256
+      ],
+      "inputBytes": 892053,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "csv",
+      "run": 1,
+      "seconds": 0.5253302429999849,
+      "rows": 4,
+      "jobs": [
+        120,
+        121,
+        122,
+        123
+      ],
+      "stages": [
+        257,
+        258,
+        259,
+        260,
+        261,
+        262,
+        263,
+        264
+      ],
+      "inputBytes": 75437705,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "csv",
+      "run": 1,
+      "seconds": 0.6174665199999936,
+      "rows": 1,
+      "jobs": [
+        124,
+        125,
+        126,
+        127
+      ],
+      "stages": [
+        265,
+        266,
+        267,
+        268,
+        269,
+        270,
+        271,
+        272
+      ],
+      "inputBytes": 45288068,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "csv",
+      "run": 1,
+      "seconds": 0.5573320620000004,
+      "rows": 4,
+      "jobs": [
+        128,
+        129,
+        130,
+        131
+      ],
+      "stages": [
+        273,
+        274,
+        275,
+        276,
+        277,
+        278,
+        279,
+        280
+      ],
+      "inputBytes": 75437705,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "delta",
+      "run": 2,
+      "seconds": 0.3136229300000082,
+      "rows": 4,
+      "jobs": [
+        132,
+        133,
+        134,
+        135,
+        136
+      ],
+      "stages": [
+        281,
+        282,
+        283,
+        284,
+        285,
+        286,
+        287,
+        288,
+        289,
+        290
+      ],
+      "inputBytes": 585199,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "delta",
+      "run": 2,
+      "seconds": 0.24759792999998353,
+      "rows": 1,
+      "jobs": [
+        137,
+        138,
+        139,
+        140,
+        141
+      ],
+      "stages": [
+        291,
+        292,
+        293,
+        294,
+        295,
+        296,
+        297,
+        298,
+        299,
+        300
+      ],
+      "inputBytes": 2074409,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "delta",
+      "run": 2,
+      "seconds": 0.2581556830000409,
+      "rows": 4,
+      "jobs": [
+        142,
+        143,
+        144,
+        145,
+        146
+      ],
+      "stages": [
+        301,
+        302,
+        303,
+        304,
+        305,
+        306,
+        307,
+        308,
+        309,
+        310
+      ],
+      "inputBytes": 892053,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "csv",
+      "run": 2,
+      "seconds": 0.46381829299997435,
+      "rows": 4,
+      "jobs": [
+        147,
+        148,
+        149,
+        150
+      ],
+      "stages": [
+        311,
+        312,
+        313,
+        314,
+        315,
+        316,
+        317,
+        318
+      ],
+      "inputBytes": 75437705,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "csv",
+      "run": 2,
+      "seconds": 0.6181017540000084,
+      "rows": 1,
+      "jobs": [
+        151,
+        152,
+        153,
+        154
+      ],
+      "stages": [
+        319,
+        320,
+        321,
+        322,
+        323,
+        324,
+        325,
+        326
+      ],
+      "inputBytes": 45288068,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "csv",
+      "run": 2,
+      "seconds": 0.46807605999998714,
+      "rows": 4,
+      "jobs": [
+        155,
+        156,
+        157,
+        158
+      ],
+      "stages": [
+        327,
+        328,
+        329,
+        330,
+        331,
+        332,
+        333,
+        334
+      ],
+      "inputBytes": 75437705,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "parquet",
+      "run": 2,
+      "seconds": 0.18785623799999485,
+      "rows": 4,
+      "jobs": [
+        159,
+        160,
+        161,
+        162
+      ],
+      "stages": [
+        335,
+        336,
+        337,
+        338,
+        339,
+        340,
+        341,
+        342
+      ],
+      "inputBytes": 583182,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "parquet",
+      "run": 2,
+      "seconds": 0.18197550500002535,
+      "rows": 1,
+      "jobs": [
+        163,
+        164,
+        165,
+        166
+      ],
+      "stages": [
+        343,
+        344,
+        345,
+        346,
+        347,
+        348,
+        349,
+        350
+      ],
+      "inputBytes": 2073004,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "parquet",
+      "run": 2,
+      "seconds": 0.19250758199996199,
+      "rows": 4,
+      "jobs": [
+        167,
+        168,
+        169,
+        170
+      ],
+      "stages": [
+        351,
+        352,
+        353,
+        354,
+        355,
+        356,
+        357,
+        358
+      ],
+      "inputBytes": 890544,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "csv",
+      "run": 3,
+      "seconds": 0.42792852499997025,
+      "rows": 4,
+      "jobs": [
+        171,
+        172,
+        173,
+        174
+      ],
+      "stages": [
+        359,
+        360,
+        361,
+        362,
+        363,
+        364,
+        365,
+        366
+      ],
+      "inputBytes": 75437705,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "csv",
+      "run": 3,
+      "seconds": 0.5848085620000347,
+      "rows": 1,
+      "jobs": [
+        175,
+        176,
+        177,
+        178
+      ],
+      "stages": [
+        367,
+        368,
+        369,
+        370,
+        371,
+        372,
+        373,
+        374
+      ],
+      "inputBytes": 45288068,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "csv",
+      "run": 3,
+      "seconds": 0.5422126619999972,
+      "rows": 4,
+      "jobs": [
+        179,
+        180,
+        181,
+        182
+      ],
+      "stages": [
+        375,
+        376,
+        377,
+        378,
+        379,
+        380,
+        381,
+        382
+      ],
+      "inputBytes": 75437705,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "parquet",
+      "run": 3,
+      "seconds": 0.13432589100000314,
+      "rows": 4,
+      "jobs": [
+        183,
+        184,
+        185,
+        186
+      ],
+      "stages": [
+        383,
+        384,
+        385,
+        386,
+        387,
+        388,
+        389,
+        390
+      ],
+      "inputBytes": 583182,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "parquet",
+      "run": 3,
+      "seconds": 0.18652558399998043,
+      "rows": 1,
+      "jobs": [
+        187,
+        188,
+        189,
+        190
+      ],
+      "stages": [
+        391,
+        392,
+        393,
+        394,
+        395,
+        396,
+        397,
+        398
+      ],
+      "inputBytes": 2073004,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "parquet",
+      "run": 3,
+      "seconds": 0.2071570319999978,
+      "rows": 4,
+      "jobs": [
+        191,
+        192,
+        193,
+        194
+      ],
+      "stages": [
+        399,
+        400,
+        401,
+        402,
+        403,
+        404,
+        405,
+        406
+      ],
+      "inputBytes": 890544,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "event_counts",
+      "format": "delta",
+      "run": 3,
+      "seconds": 0.40099910899999713,
+      "rows": 4,
+      "jobs": [
+        195,
+        196,
+        197,
+        198,
+        199
+      ],
+      "stages": [
+        407,
+        408,
+        409,
+        410,
+        411,
+        412,
+        413,
+        414,
+        415,
+        416
+      ],
+      "inputBytes": 585199,
+      "shuffleReadBytes": 1683,
+      "shuffleWriteBytes": 1037,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "ordered_funnel",
+      "format": "delta",
+      "run": 3,
+      "seconds": 0.2818376619999867,
+      "rows": 1,
+      "jobs": [
+        200,
+        201,
+        202,
+        203,
+        204
+      ],
+      "stages": [
+        417,
+        418,
+        419,
+        420,
+        421,
+        422,
+        423,
+        424,
+        425,
+        426
+      ],
+      "inputBytes": 2074409,
+      "shuffleReadBytes": 465,
+      "shuffleWriteBytes": 279,
+      "diskBytesSpilled": 0
+    },
+    {
+      "query": "day_filter",
+      "format": "delta",
+      "run": 3,
+      "seconds": 0.2355197750000002,
+      "rows": 4,
+      "jobs": [
+        205,
+        206,
+        207,
+        208,
+        209
+      ],
+      "stages": [
+        427,
+        428,
+        429,
+        430,
+        431,
+        432,
+        433,
+        434,
+        435,
+        436
+      ],
+      "inputBytes": 892053,
+      "shuffleReadBytes": 1655,
+      "shuffleWriteBytes": 1021,
+      "diskBytesSpilled": 0
+    }
+  ]
+}
